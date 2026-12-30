@@ -1,0 +1,23 @@
+[package]
+name = "infra-ui"
+description = "Interface web (WebAssembly, rendu dans le navigateur)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+# Aucun test ici : l'interface est essayée dans un vrai navigateur.
+test = false
+doctest = false
+
+[dependencies]
+infra-proto.workspace = true
+leptos = { version = "0.8", default-features = false, features = ["csr"] }
+serde_json.workspace = true
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+
+[lints]
+workspace = true

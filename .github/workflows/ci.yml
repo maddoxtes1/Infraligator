@@ -1,0 +1,60 @@
+# Aucune action tierce : seulement des commandes, et des outils vérifiés par
+# leur empreinte. Tourne à chaque envoi et tous les jours (failles nouvelles).
+name: ci
+on:
+  push:
+  pull_request:
+  schedule: [{ cron: "17 5 * * *" }]
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Récupérer le code
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Outils
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q musl-tools minisign gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
+          mkdir -p "$HOME/tools" && cd "$HOME/tools"
+          get() { curl -sSfL -o t.tgz "$1" && echo "$2  t.tgz" | sha256sum -c - && tar xzf t.tgz --strip-components=1 && rm t.tgz; }
+          get https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+          get https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl.tar.gz 98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+      - run: cargo deny check
+      - run: scripts/check-deps.sh
+      # Chaque composant livré a une licence connue.
+      - run: scripts/licenses.py > /dev/null
+      - run: cargo fmt --check
+      # Les essais de la nuit doivent toujours se compiler.
+      - run: cargo check --locked --manifest-path fuzz/Cargo.toml
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked -p infra-dash --no-default-features -- -D warnings
+      - run: cargo clippy --locked -p infra-ui --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --locked
+      - run: scripts/build-ui.sh
+      - run: cargo clippy --locked -p infra-demo -- -D warnings
+      - run: cargo build --locked --release --target x86_64-unknown-linux-musl -p infra-agent -p infra-dash
+      - run: cargo build --locked --release --target aarch64-unknown-linux-musl -p infra-agent
+        env: { CC_aarch64_unknown_linux_musl: aarch64-linux-gnu-gcc, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld }
+      - run: cargo build --locked --release --target x86_64-pc-windows-gnu -p infra-sign
+  fuzz:
+    # Long : chaque jour seulement.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Récupérer le code
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - run: rustup toolchain install nightly --profile minimal
+      - run: scripts/fuzz.sh 600

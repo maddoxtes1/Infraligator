@@ -1,0 +1,8 @@
+[Unit]
+Description=infra-agent : actions signées en attente
+
+[Path]
+PathExistsGlob=/var/lib/infra-agent/spool/*.json
+
+[Install]
+WantedBy=multi-user.target

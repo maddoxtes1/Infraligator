@@ -1,0 +1,24 @@
+[package]
+name = "infra-proto"
+description = "Format des actions, canonisation et vérification des signatures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Vérification (utilise ring) : agent, dashboard et CLI. Désactivée en wasm32.
+verify = ["dep:ring"]
+
+[dependencies]
+base64.workspace = true
+ring = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ring.workspace = true
+
+[lints]
+workspace = true

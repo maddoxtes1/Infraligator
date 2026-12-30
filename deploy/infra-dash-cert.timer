@@ -1,0 +1,10 @@
+[Unit]
+Description=Infraligator : regarde chaque semaine si le certificat du site est à renouveler
+
+[Timer]
+OnCalendar=Mon 04:40
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

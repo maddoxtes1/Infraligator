@@ -1,0 +1,8 @@
+[Unit]
+Description=Infraligator : nouvelle version du dashboard à installer
+
+[Path]
+PathChanged=/var/lib/infra-dash/update/go
+
+[Install]
+WantedBy=multi-user.target

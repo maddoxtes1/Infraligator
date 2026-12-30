@@ -1,0 +1,13 @@
+[Unit]
+Description=infra-agent : exécute les actions signées (root, revérifie chaque signature)
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/infra-agent actions --config /etc/infra-agent/config.json
+StateDirectory=infra-agent-root
+StateDirectoryMode=0755
+RuntimeDirectory=infra-agent
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

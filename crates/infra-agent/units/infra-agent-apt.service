@@ -1,0 +1,11 @@
+[Unit]
+Description=infra-agent : liste des mises à jour apt
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/infra-agent apt-refresh --config /etc/infra-agent/config.json
+RuntimeDirectory=infra-agent
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Nice=10

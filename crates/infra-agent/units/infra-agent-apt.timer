@@ -1,0 +1,10 @@
+[Unit]
+Description=infra-agent : liste des mises à jour apt, chaque jour
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1d
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+/target
+/fuzz/target
+/dist
+*.sqlite*
+node_modules
+.env
+*.key
+*.bundle
+*.bat

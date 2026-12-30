@@ -1,0 +1,13 @@
+[Unit]
+Description=Infraligator : installe une version signée du dashboard (root, vérifie la signature)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/infra-dash self-update
+TimeoutStartSec=300
+# Rien à télécharger ici : le paquet est déjà là.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectHome=yes
+NoNewPrivileges=yes
+StateDirectory=infra-dash-update
+StateDirectoryMode=0755

@@ -1,0 +1,27 @@
+<?xml version='1.0' standalone='yes'?>
+<!-- Apache-2.0 AND LicenseRef-Commons-Clause. Écrit par infra-agent @VERSION@.
+     Pas de pluginURL : Unraid ne vérifie pas la signature du projet. Les mises à
+     jour passent par le dashboard, qui la vérifie, et l'agent la revérifie. -->
+<PLUGIN name="infraligator" author="Infraligator" version="@VERSION@" min="6.12.0" launch="Settings/Infraligator" icon="infraligator.png">
+<CHANGES>
+### @VERSION@
+- Voir la page « Versions » du dashboard. See the "Versions" page of the dashboard.
+</CHANGES>
+<FILE Name="/boot/config/plugins/infraligator/infra-agent-@VERSION@">
+@URL@<SHA256>@SHA256@</SHA256>
+</FILE>
+<FILE Run="/bin/bash" Method="install">
+<INLINE>
+[ -s /boot/config/plugins/infraligator/infra-agent-@VERSION@ ] || { echo "Le programme infra-agent-@VERSION@ manque dans /boot/config/plugins/infraligator."; exit 1; }
+install -m 755 /boot/config/plugins/infraligator/infra-agent-@VERSION@ /usr/local/bin/infra-agent
+/usr/local/bin/infra-agent plugin boot
+</INLINE>
+</FILE>
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+[ ! -x /usr/local/bin/infra-agent ] || /usr/local/bin/infra-agent uninstall --plugin
+rm -rf /boot/config/plugins/infraligator /usr/local/emhttp/plugins/infraligator
+exit 0
+</INLINE>
+</FILE>
+</PLUGIN>

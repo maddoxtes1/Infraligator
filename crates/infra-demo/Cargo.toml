@@ -1,0 +1,15 @@
+[package]
+name = "infra-demo"
+description = "Aperçu de l'interface avec des données inventées. Ne se connecte à rien."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infra-proto = { workspace = true, features = ["verify"] }
+ring = { workspace = true }
+serde_json = { workspace = true }

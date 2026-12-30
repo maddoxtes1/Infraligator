@@ -1,0 +1,14 @@
+[Unit]
+Description=Infraligator : renouvelle le certificat du site (root, seul à lire la clé de l'autorité)
+ConditionPathExists=/etc/infra-dash-ca/name
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/infra-dash site-cert
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/infra-dash /etc/infra-dash-ca
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX

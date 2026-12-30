@@ -1,0 +1,2082 @@
+{
+ "session": {
+  "csrf": "apercu",
+  "lang": "fr",
+  "now": 1798379168,
+  "origin": "http://localhost:8149",
+  "passkeys": [],
+  "rp_id": "localhost",
+  "settings": {
+   "daily_hour": null,
+   "quiet": null,
+   "rules": null,
+   "intervals": {
+    "agent": 30,
+    "unraid": 60,
+    "proxmox": 30,
+    "opnsense": 60,
+    "probe": 60
+   }
+  },
+  "signers": [],
+  "signers_doc": {}
+ },
+ "overview": {
+  "alerts": [
+   {
+    "acked": null,
+    "body": "code 502, 200 attendu",
+    "event": 0,
+    "id": 9,
+    "key": "probe:3:9",
+    "link": "/probes",
+    "opened": 1798378268,
+    "resolved": null,
+    "sent": 1798378268,
+    "severity": 3,
+    "source": "probe:3",
+    "title": "Vidéo : ne répond pas"
+   },
+   {
+    "acked": null,
+    "body": "90.6 %",
+    "event": 0,
+    "id": 8,
+    "key": "agent:services:8",
+    "link": "/machines/services",
+    "opened": 1798361168,
+    "resolved": null,
+    "sent": 1798361168,
+    "severity": 1,
+    "source": "agent:services",
+    "title": "Services : disque / plein à plus de 90 %"
+   }
+  ],
+  "groups": [
+   {
+    "id": 1,
+    "name": "Maison",
+    "type": "site",
+    "color": 1
+   }
+  ],
+  "integrations": [
+   {
+    "active": 1,
+    "config": {
+     "fingerprint": "c40da6cb65f3ae86f9e72917c8089afc04e9e05c50b4c14d8773903e972227f2",
+     "url": "https://192.0.2.1",
+     "watch": []
+    },
+    "created": 1793195168,
+    "group_id": null,
+    "id": 2,
+    "live": {
+     "data": {
+      "carp": [],
+      "firmware": {
+       "message": "ok",
+       "reboot": "0",
+       "status": "none",
+       "updates": 0,
+       "version": "26.1"
+      },
+      "gateways": [
+       {
+        "address": "198.51.100.1",
+        "delay": 8.2,
+        "label": "Online",
+        "loss": 0,
+        "name": "WAN_GW",
+        "status": "none",
+        "up": true,
+        "jitter": 1.2,
+        "monitor": "198.51.100.1"
+       },
+       {
+        "address": "198.51.100.9",
+        "delay": 22.5,
+        "label": "Online",
+        "loss": 0,
+        "name": "VPN_A",
+        "status": "none",
+        "up": true,
+        "jitter": 1.2,
+        "monitor": "198.51.100.9"
+       }
+      ],
+      "node": {
+       "node_load1": 0.32,
+       "node_memory_size_bytes": 8500000000.0,
+       "node_memory_free_bytes": 4100000000.0,
+       "node_memory_inactive_bytes": 1200000000.0,
+       "node_cpu_temperature_celsius{cpu=\"0\"}": 47.0
+      },
+      "openvpn": [
+       {
+        "id": "1",
+        "name": "VPN A",
+        "since": "2026-01-01",
+        "status": "connected",
+        "type": "client"
+       }
+      ],
+      "wireguard": [
+       {
+        "handshake": 1798379098,
+        "if": "wg0",
+        "name": "telephone",
+        "rx": 125000000,
+        "status": "online",
+        "tx": 1500000000
+       }
+      ],
+      "memory": {
+       "used": 1288490188,
+       "total": 4294967296
+      },
+      "disk": {
+       "pct": 14,
+       "used": "2.1G",
+       "size": "15G"
+      },
+      "time": {
+       "uptime": "31 days, 02:10:00",
+       "load": [
+        "0.32",
+        "0.28",
+        "0.25"
+       ]
+      },
+      "traffic": {
+       "at": 1.0,
+       "ifs": [
+        {
+         "id": "wan",
+         "name": "WAN",
+         "device": "igb0",
+         "rx": 900000000000,
+         "tx": 80000000000,
+         "in": 4800000.0,
+         "out": 520000.0
+        },
+        {
+         "id": "lan",
+         "name": "LAN",
+         "device": "igb1",
+         "rx": 80000000000,
+         "tx": 880000000000,
+         "in": 610000.0,
+         "out": 4900000.0
+        }
+       ]
+      }
+     },
+     "down_since": null,
+     "error": null,
+     "last_ok": 1798379162,
+     "ok": true
+    },
+    "name": "Pare-feu",
+    "type": "opnsense"
+   },
+   {
+    "active": 1,
+    "config": {
+     "fingerprint": "c40da6cb65f3ae86f9e72917c8089afc04e9e05c50b4c14d8773903e972227f2",
+     "url": "https://192.0.2.2:8006",
+     "watch": [],
+     "power": true
+    },
+    "created": 1793195168,
+    "group_id": null,
+    "id": 1,
+    "live": {
+     "data": {
+      "guests": [
+       {
+        "conf_at": 1798379048,
+        "cpu": 0.06,
+        "id": "qemu/100",
+        "macs": [
+         "02:00:00:00:00:01"
+        ],
+        "maxcpu": 4,
+        "maxmem": 4000000000,
+        "mem": null,
+        "name": "opnsense",
+        "node": "pve1",
+        "onboot": true,
+        "status": "running",
+        "template": 0,
+        "type": "qemu",
+        "uptime": 3542400,
+        "vmid": 100,
+        "net": 2710134,
+        "ip": "192.0.2.10",
+        "maxdisk": 16000000000
+       },
+       {
+        "conf_at": 1798379048,
+        "cpu": 0.12,
+        "id": "qemu/101",
+        "macs": [
+         "02:00:00:00:00:02"
+        ],
+        "maxcpu": 4,
+        "maxmem": 32000000000,
+        "mem": 20000000000,
+        "name": "tower",
+        "node": "pve1",
+        "onboot": true,
+        "status": "running",
+        "template": 0,
+        "type": "qemu",
+        "uptime": 1036800,
+        "vmid": 101,
+        "net": 2345941,
+        "ip": "198.51.100.11",
+        "maxdisk": 32000000000
+       },
+       {
+        "conf_at": 1798379048,
+        "cpu": 0.18,
+        "id": "qemu/102",
+        "macs": [
+         "02:00:00:00:00:03"
+        ],
+        "maxcpu": 4,
+        "maxmem": 8000000000,
+        "mem": 5000000000,
+        "name": "media",
+        "node": "pve1",
+        "onboot": true,
+        "status": "running",
+        "template": 0,
+        "type": "qemu",
+        "uptime": 1987200,
+        "vmid": 102,
+        "net": 1478421,
+        "ip": "198.51.100.10",
+        "maxdisk": 64000000000
+       },
+       {
+        "conf_at": 1798379048,
+        "cpu": 0.07,
+        "id": "qemu/103",
+        "macs": [
+         "02:00:00:00:00:04"
+        ],
+        "maxcpu": 4,
+        "maxmem": 4000000000,
+        "mem": 2000000000,
+        "name": "services",
+        "node": "pve1",
+        "onboot": true,
+        "status": "running",
+        "template": 0,
+        "type": "qemu",
+        "uptime": 3542400,
+        "vmid": 103,
+        "net": 670347,
+        "ip": "198.51.100.12",
+        "maxdisk": 100000000000
+       },
+       {
+        "conf_at": 1798379048,
+        "cpu": 0,
+        "id": "lxc/110",
+        "macs": [
+         "02:00:00:00:00:05"
+        ],
+        "maxcpu": 4,
+        "maxmem": 2000000000,
+        "mem": 0,
+        "name": "essais",
+        "node": "pve1",
+        "onboot": false,
+        "status": "stopped",
+        "template": 0,
+        "type": "lxc",
+        "uptime": 0,
+        "vmid": 110,
+        "net": 172926,
+        "ip": "192.0.2.20",
+        "maxdisk": 250000000000
+       }
+      ],
+      "nodes": [
+       {
+        "cpu": 0.17,
+        "detail": {
+         "cpuinfo": "AMD Ryzen 7",
+         "loadavg": [
+          "1.20",
+          "1.05",
+          "0.98"
+         ],
+         "pveversion": "pve-manager/9.1.1/42db4a6cf33dac83",
+         "rootfs": {
+          "used": 21000000000,
+          "total": 94000000000
+         },
+         "swap": {
+          "used": 96000000,
+          "total": 8589934592
+         },
+         "cpus": 12,
+         "sockets": 1,
+         "wait": 0.0007,
+         "ksm": 0,
+         "kernel": "6.17.2-1-pve",
+         "boot": "efi"
+        },
+        "disks": [
+         {
+          "dev": "/dev/sda",
+          "health": "PASSED",
+          "model": "SSD 1 To",
+          "size": 1000000000000,
+          "wearout": 95
+         }
+        ],
+        "id": "node/pve1",
+        "maxcpu": 12,
+        "maxmem": 64000000000,
+        "mem": 38000000000,
+        "node": "pve1",
+        "status": "online",
+        "type": "node",
+        "uptime": 3542400,
+        "rrd": {
+         "netin": 11200000.0,
+         "netout": 730000.0,
+         "pressurecpusome": 0.4,
+         "pressureiosome": 1.2,
+         "pressurememorysome": 0.0
+        }
+       }
+      ],
+      "storages": [
+       {
+        "disk": 610000000000,
+        "maxdisk": 1000000000000,
+        "node": "pve1",
+        "shared": null,
+        "status": "available",
+        "storage": "local-lvm",
+        "type": "lvmthin"
+       },
+       {
+        "disk": 34000000000,
+        "maxdisk": 94000000000,
+        "node": "pve1",
+        "shared": null,
+        "status": "available",
+        "storage": "local",
+        "type": "nfs"
+       }
+      ],
+      "tasks": [
+       {
+        "end": 1798347408,
+        "id": "102",
+        "node": "pve1",
+        "start": 1798346768,
+        "status": "OK",
+        "type": "vzdump",
+        "upid": "UPID:1",
+        "user": "root@pam"
+       }
+      ]
+     },
+     "down_since": null,
+     "error": null,
+     "last_ok": 1798379162,
+     "ok": true
+    },
+    "name": "Proxmox maison",
+    "type": "proxmox"
+   }
+  ],
+  "machines": [
+   {
+    "address": "198.51.100.10",
+    "cert_not_after": 1824299168,
+    "created": 1793195168,
+    "group_id": 1,
+    "host_instance": null,
+    "id": "media",
+    "info": {
+     "hostname": "media",
+     "mode": "debian",
+     "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICliMAbFgxU5zpAHS6Be0FnGm/RHqYLPTZG4EbH/foNd",
+     "version": "0.2.0"
+    },
+    "live": {
+     "data": {
+      "health": {
+       "actions_enabled": true,
+       "agent": "media",
+       "arch": "x86_64",
+       "audit": {
+        "hash": "550a367e0aee8aaedce05040397e7a343c653d618d950ddb59c28551ac4d54cc",
+        "seq": 30,
+        "size": 48000
+       },
+       "cert_not_after": 1824299168,
+       "clock": "synced",
+       "clock_ok": true,
+       "config": {
+        "bind_roots": [],
+        "local_images": [],
+        "mounts": [
+         "/mnt/films"
+        ],
+        "prune_keep": 3,
+        "smart_interval_s": 3600,
+        "ssh_user": "admin",
+        "stack_roots": [
+         "/opt"
+        ],
+        "templates_enabled": true,
+        "smart_ids": [
+         5,
+         187,
+         197,
+         198,
+         199
+        ],
+        "audit_max_mb": 200,
+        "reach": [
+         {
+          "to": "192.0.2.10:22",
+          "name": "Pas d'accès au NAS",
+          "open": false
+         },
+         {
+          "to": "192.0.2.53:53",
+          "name": "DNS",
+          "open": true
+         }
+        ]
+       },
+       "mode": "debian",
+       "policy": {
+        "container_restart_requires_signature": true,
+        "critical_requires_cli": false,
+        "monitoring_without_signature": true,
+        "ssh_open_min_level": "critique"
+       },
+       "protocols": [
+        1
+       ],
+       "remote_update": true,
+       "sig_failures": 0,
+       "signers": [
+        {
+         "fingerprint": "8949:3d06:80f8:724b:9fc6:3a73:3dd6:6531",
+         "id": "passkey-signature-1",
+         "max_level": "critique",
+         "type": "webauthn"
+        },
+        {
+         "fingerprint": "f97c:d31e:c2c8:0f6b:f575:6953:21be:62ed",
+         "id": "pc",
+         "max_level": "critique",
+         "type": "ed25519"
+        }
+       ],
+       "started": 1796392028,
+       "time": 1798379164,
+       "uptime": 1987140,
+       "v": 1,
+       "version": "0.2.0"
+      },
+      "mounts": {
+       "mounts": [
+        {
+         "ms": 2,
+         "path": "/mnt/films",
+         "state": "ok"
+        }
+       ],
+       "reach": [
+        {
+         "to": "192.0.2.10:22",
+         "name": "Pas d'accès au NAS",
+         "open": false,
+         "got": false
+        },
+        {
+         "to": "192.0.2.53:53",
+         "name": "DNS",
+         "open": true,
+         "got": true
+        }
+       ]
+      },
+      "stacks": {
+       "docker_error": null,
+       "other": [],
+       "stacks": [
+        {
+         "name": "video",
+         "file": "/opt/video/compose.yml",
+         "containers": [
+          {
+           "digests": [
+            "jellyfin/jellyfin@sha256:249791621dacc2d13cfaa0082642492945c873314605c40724ca7d21fb072ab4"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "28d81f2e7f99",
+           "image": "jellyfin/jellyfin:latest",
+           "image_id": "sha256:5a6f8ed748cbb87381238b24285dd38bf0787ba4ba6dc50c11e7ff968829c6a8",
+           "local_image": false,
+           "mounts": [],
+           "name": "jellyfin",
+           "network_mode": "video_default",
+           "networks": [
+            {
+             "ip": "172.18.0.2",
+             "name": "video_default"
+            }
+           ],
+           "ports": [
+            {
+             "ip": "0.0.0.0",
+             "private": 8096,
+             "proto": "tcp",
+             "public": 8096
+            }
+           ],
+           "project": "video",
+           "restarts": 0,
+           "service": "jellyfin",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/video",
+           "usage": {
+            "cpu_permille": 84,
+            "mem": 910000000,
+            "mem_limit": 8000000000,
+            "net": 225102
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 82676767
+          },
+          {
+           "digests": [
+            "ghcr.io/example/demandes@sha256:fcd74c1535b0c082a2d80625355884d5257fe10ecf5a50e928558e76e198f212"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "acbfa5a69707",
+           "image": "ghcr.io/example/demandes:latest",
+           "image_id": "sha256:770306ed3e0d72073e625c7e8c435ee916392a80c57678b5b4b461f2955c045e",
+           "local_image": false,
+           "mounts": [],
+           "name": "demandes",
+           "network_mode": "video_default",
+           "networks": [
+            {
+             "ip": "172.18.0.3",
+             "name": "video_default"
+            }
+           ],
+           "ports": [
+            {
+             "ip": "0.0.0.0",
+             "private": 5055,
+             "proto": "tcp",
+             "public": 5055
+            }
+           ],
+           "project": "video",
+           "restarts": 0,
+           "service": "demandes",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/video",
+           "usage": {
+            "cpu_permille": 12,
+            "mem": 210000000,
+            "mem_limit": 8000000000,
+            "net": 770608
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 91321253
+          }
+         ]
+        },
+        {
+         "name": "photos",
+         "file": "/opt/photos/compose.yml",
+         "containers": [
+          {
+           "digests": [
+            "ghcr.io/example/photos@sha256:c1090fe8e3f5fbb179dcec3875b4401008d560da7e3714a9e17db4c4c6bc7e64"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "84a6dae49cf0",
+           "image": "ghcr.io/example/photos:2",
+           "image_id": "sha256:836ab045328e0605239c85cfa83273967deeacb777deb5e7d5c6b8adc205dfbe",
+           "local_image": false,
+           "mounts": [],
+           "name": "photos",
+           "network_mode": "photos_default",
+           "networks": [
+            {
+             "ip": "172.19.0.2",
+             "name": "photos_default"
+            }
+           ],
+           "ports": [
+            {
+             "ip": "0.0.0.0",
+             "private": 2283,
+             "proto": "tcp",
+             "public": 2283
+            }
+           ],
+           "project": "photos",
+           "restarts": 0,
+           "service": "photos",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/photos",
+           "usage": {
+            "cpu_permille": 37,
+            "mem": 1600000000,
+            "mem_limit": 4000000000,
+            "net": 246228
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 88693466
+          },
+          {
+           "digests": [
+            "postgres@sha256:ac7b95aaabf6ded1812325edeeba23ce08a22b7a63592aebf5f5ef2a981303b7"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "cbc1b97befed",
+           "image": "postgres:17",
+           "image_id": "sha256:8e4b006a8035fefa94864204e9d056159e0c1d770620db8759e9ad2a095368a8",
+           "local_image": false,
+           "mounts": [],
+           "name": "photos-db",
+           "network_mode": "photos_default",
+           "networks": [
+            {
+             "ip": "172.19.0.3",
+             "name": "photos_default"
+            }
+           ],
+           "ports": [],
+           "project": "photos",
+           "restarts": 0,
+           "service": "photos-db",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/photos",
+           "usage": {
+            "cpu_permille": 9,
+            "mem": 340000000,
+            "mem_limit": 1000000000,
+            "net": 365509
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 93353401
+          }
+         ]
+        }
+       ]
+      },
+      "system": {
+       "apt": {
+        "checked": 1798375568,
+        "count": 0,
+        "packages": [],
+        "security": 0,
+        "update_ok": true
+       },
+       "clock": "synced",
+       "cpu_permille": 184,
+       "cpus": 4,
+       "disks": [
+        {
+         "avail": 33000000000,
+         "fs": "ext4",
+         "mount": "/",
+         "size": 64000000000,
+         "source": "/dev/sda1",
+         "used": 31000000000
+        },
+        {
+         "avail": 4800000000000,
+         "fs": "nfs4",
+         "mount": "/mnt/films",
+         "size": 16000000000000,
+         "source": "/dev/sda1",
+         "used": 11200000000000
+        }
+       ],
+       "hostname": "media",
+       "kernel": "6.12.57+deb13-amd64",
+       "load": [
+        "0.61",
+        "0.56",
+        "0.53"
+       ],
+       "mem_available": 3100000000,
+       "mem_total": 8000000000,
+       "os": "Debian GNU/Linux 13 (trixie)",
+       "reboot_required": false,
+       "swap_free": 0,
+       "swap_total": 0,
+       "time": 1798379164,
+       "uptime": 1987200,
+       "macs": [
+        "02:00:00:00:00:03"
+       ],
+       "net": 3498421
+      }
+     },
+     "down_since": null,
+     "error": null,
+     "last_ok": 1798379164,
+     "ok": true
+    },
+    "mode": "debian",
+    "name": "Médias",
+    "port": 8130,
+    "ssh_port": 22,
+    "state": "active",
+    "thresholds": {},
+    "vmid": null
+   },
+   {
+    "address": "198.51.100.12",
+    "cert_not_after": 1824299168,
+    "created": 1793195168,
+    "group_id": 1,
+    "host_instance": 1,
+    "id": "services",
+    "info": {
+     "hostname": "services",
+     "mode": "debian",
+     "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICliMAbFgxU5zpAHS6Be0FnGm/RHqYLPTZG4EbH/foNd",
+     "version": "0.2.0"
+    },
+    "live": {
+     "data": {
+      "health": {
+       "actions_enabled": true,
+       "agent": "services",
+       "arch": "x86_64",
+       "audit": {
+        "hash": "550a367e0aee8aaedce05040397e7a343c653d618d950ddb59c28551ac4d54cc",
+        "seq": 30,
+        "size": 48000
+       },
+       "cert_not_after": 1824299168,
+       "clock": "synced",
+       "clock_ok": true,
+       "config": {
+        "bind_roots": [],
+        "local_images": [],
+        "mounts": [],
+        "prune_keep": 3,
+        "smart_interval_s": 3600,
+        "ssh_user": "admin",
+        "stack_roots": [
+         "/opt"
+        ],
+        "templates_enabled": true,
+        "smart_ids": [
+         5,
+         187,
+         197,
+         198,
+         199
+        ],
+        "audit_max_mb": 200
+       },
+       "mode": "debian",
+       "policy": {
+        "container_restart_requires_signature": true,
+        "critical_requires_cli": false,
+        "monitoring_without_signature": true,
+        "ssh_open_min_level": "critique"
+       },
+       "protocols": [
+        1
+       ],
+       "remote_update": true,
+       "sig_failures": 0,
+       "signers": [
+        {
+         "fingerprint": "8949:3d06:80f8:724b:9fc6:3a73:3dd6:6531",
+         "id": "passkey-signature-1",
+         "max_level": "critique",
+         "type": "webauthn"
+        },
+        {
+         "fingerprint": "f97c:d31e:c2c8:0f6b:f575:6953:21be:62ed",
+         "id": "pc",
+         "max_level": "critique",
+         "type": "ed25519"
+        }
+       ],
+       "started": 1794836828,
+       "time": 1798379164,
+       "uptime": 3542340,
+       "v": 1,
+       "version": "0.2.0"
+      },
+      "mounts": {
+       "mounts": []
+      },
+      "stacks": {
+       "docker_error": null,
+       "other": [],
+       "stacks": [
+        {
+         "name": "dns",
+         "file": "/opt/dns/compose.yml",
+         "containers": [
+          {
+           "digests": [
+            "adguard/adguardhome@sha256:c85f20685f6bc96bbe414595eeabbe04c95c8a067810971b0eceb7777c8862fe"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "253c581cf9cd",
+           "image": "adguard/adguardhome:latest",
+           "image_id": "sha256:59eb376a3009aa2b29b50462e38e2b2848d759b9b29e5349a157ab8e38d612d2",
+           "local_image": false,
+           "mounts": [],
+           "name": "adguard",
+           "network_mode": "dns_default",
+           "networks": [
+            {
+             "ip": "172.18.0.2",
+             "name": "dns_default"
+            }
+           ],
+           "ports": [
+            {
+             "ip": "0.0.0.0",
+             "private": 3000,
+             "proto": "tcp",
+             "public": 3000
+            }
+           ],
+           "project": "dns",
+           "restarts": 0,
+           "service": "adguard",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/dns",
+           "usage": {
+            "cpu_permille": 6,
+            "mem": 96000000,
+            "mem_limit": 4000000000,
+            "net": 22485
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 82440280
+          }
+         ]
+        },
+        {
+         "name": "notes",
+         "file": "/opt/notes/compose.yml",
+         "containers": [
+          {
+           "digests": [
+            "ghcr.io/example/notes@sha256:2d5be22a6b6f4320bb37bf343e04bf21e8c78885b4b8bf7a2967ec91d4204298"
+           ],
+           "exit_code": 0,
+           "health": "healthy",
+           "id": "ab5aa97074c4",
+           "image": "ghcr.io/example/notes:latest",
+           "image_id": "sha256:06908d8b7c3dd80cc67a175cbb3475ee7eefed0d2464627c68f4247a00642419",
+           "local_image": false,
+           "mounts": [],
+           "name": "notes",
+           "network_mode": "notes_default",
+           "networks": [
+            {
+             "ip": "172.20.0.2",
+             "name": "notes_default"
+            }
+           ],
+           "ports": [
+            {
+             "ip": "0.0.0.0",
+             "private": 80,
+             "proto": "tcp",
+             "public": 8090
+            }
+           ],
+           "project": "notes",
+           "restarts": 0,
+           "service": "notes",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "running",
+           "status": "Up 7 days (healthy)",
+           "working_dir": "/opt/notes",
+           "usage": {
+            "cpu_permille": 3,
+            "mem": 140000000,
+            "mem_limit": 4000000000,
+            "net": 118450
+           },
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 91229865
+          },
+          {
+           "digests": [
+            "busybox@sha256:3726e854f7e14d58c1dc2b1156c3759b194984a1e8484ee0f3e637bc0212cad8"
+           ],
+           "exit_code": 1,
+           "health": null,
+           "id": "6c8245e83825",
+           "image": "busybox:latest",
+           "image_id": "sha256:2a688f4365c80af81bc5196771cc9a484a8827845f1bb02617f65819497effb0",
+           "local_image": false,
+           "mounts": [],
+           "name": "notes-sauvegarde",
+           "network_mode": "notes_default",
+           "networks": [
+            {
+             "ip": "172.20.0.3",
+             "name": "notes_default"
+            }
+           ],
+           "ports": [],
+           "project": "notes",
+           "restarts": 0,
+           "service": "notes-sauvegarde",
+           "started_at": "2026-12-20T08:12:00Z",
+           "state": "exited",
+           "status": "Exited (1) 2 hours ago",
+           "working_dir": "/opt/notes",
+           "restart_policy": "unless-stopped",
+           "cpu_milli": 0,
+           "mem_max": 0,
+           "size": 87111237
+          }
+         ]
+        }
+       ]
+      },
+      "system": {
+       "apt": {
+        "checked": 1798375568,
+        "count": 7,
+        "packages": [],
+        "security": 2,
+        "update_ok": true
+       },
+       "clock": "synced",
+       "cpu_permille": 76,
+       "cpus": 2,
+       "disks": [
+        {
+         "avail": 3000000000,
+         "fs": "ext4",
+         "mount": "/",
+         "size": 32000000000,
+         "source": "/dev/sda1",
+         "used": 29000000000
+        }
+       ],
+       "hostname": "services",
+       "kernel": "6.12.57+deb13-amd64",
+       "load": [
+        "0.25",
+        "0.23",
+        "0.22"
+       ],
+       "mem_available": 1900000000,
+       "mem_total": 4000000000,
+       "os": "Debian GNU/Linux 13 (trixie)",
+       "reboot_required": false,
+       "swap_free": 0,
+       "swap_total": 0,
+       "time": 1798379164,
+       "uptime": 3542400,
+       "macs": [
+        "02:00:00:00:00:04"
+       ],
+       "net": 3690347
+      }
+     },
+     "down_since": null,
+     "error": null,
+     "last_ok": 1798379164,
+     "ok": true
+    },
+    "mode": "debian",
+    "name": "Services",
+    "port": 8130,
+    "ssh_port": 22,
+    "state": "active",
+    "thresholds": {},
+    "vmid": 103
+   },
+   {
+    "address": "198.51.100.11",
+    "cert_not_after": 1824299168,
+    "created": 1793195168,
+    "group_id": null,
+    "host_instance": 1,
+    "id": "tower",
+    "info": {
+     "hostname": "tower",
+     "mode": "unraid",
+     "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICliMAbFgxU5zpAHS6Be0FnGm/RHqYLPTZG4EbH/foNd",
+     "version": "0.2.0"
+    },
+    "live": {
+     "data": {
+      "array": {
+       "disabled": 0,
+       "fs_state": "Started",
+       "invalid": 0,
+       "missing": 0,
+       "name": "stockage",
+       "started": true,
+       "state": "STARTED",
+       "version": "7.1.4"
+      },
+      "disks": {
+       "disks": [
+        {
+         "name": "parity",
+         "device": "sdb",
+         "id": "MODELE_12T_SDB",
+         "type": "Parity",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": 35,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": true,
+         "capacity": 12000000000000,
+         "size": null,
+         "used": null,
+         "free": null,
+         "fs": null,
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 35,
+          "hours": 21000,
+          "attrs": {
+           "5": 0,
+           "187": 0,
+           "197": 0,
+           "198": 0,
+           "199": 0
+          }
+         }
+        },
+        {
+         "name": "disk1",
+         "device": "sdc",
+         "id": "MODELE_12T_SDC",
+         "type": "Data",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": 36,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": true,
+         "capacity": 12000000000000,
+         "size": 12000000000000,
+         "used": 9700000000000,
+         "free": 2300000000000,
+         "fs": "xfs",
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 36,
+          "hours": 21000,
+          "attrs": {
+           "5": 0,
+           "187": 0,
+           "197": 0,
+           "198": 0,
+           "199": 0
+          }
+         }
+        },
+        {
+         "name": "disk2",
+         "device": "sdd",
+         "id": "MODELE_8T_SDD",
+         "type": "Data",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": null,
+         "errors": 0,
+         "spun_down": true,
+         "rotational": true,
+         "capacity": 8000000000000,
+         "size": 8000000000000,
+         "used": 5100000000000,
+         "free": 2900000000000,
+         "fs": "xfs",
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": null,
+          "hours": 34000,
+          "attrs": {
+           "5": 0,
+           "187": 0,
+           "197": 0,
+           "198": 0,
+           "199": 0
+          }
+         }
+        },
+        {
+         "name": "disk3",
+         "device": "sde",
+         "id": "MODELE_8T_SDE",
+         "type": "Data",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": 33,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": true,
+         "capacity": 8000000000000,
+         "size": 8000000000000,
+         "used": 2200000000000,
+         "free": 5800000000000,
+         "fs": "xfs",
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 33,
+          "hours": 12000,
+          "attrs": {
+           "5": 0,
+           "187": 0,
+           "197": 0,
+           "198": 0,
+           "199": 3
+          }
+         }
+        },
+        {
+         "name": "cache",
+         "device": "nvme0n1",
+         "id": "MODELE_1T_NVME0N1",
+         "type": "Cache",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": 41,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": false,
+         "capacity": 1000000000000,
+         "size": 1000000000000,
+         "used": 380000000000,
+         "free": 620000000000,
+         "fs": "btrfs",
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 41,
+          "hours": 9000,
+          "attrs": {},
+          "nvme_used": 4,
+          "media_errors": 0
+         }
+        },
+        {
+         "name": "cache2",
+         "device": "nvme1n1",
+         "id": "MODELE_1T_NVME1N1",
+         "type": "Cache",
+         "status": "DISK_OK",
+         "color": "green-on",
+         "temp": 40,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": false,
+         "capacity": 1000000000000,
+         "size": null,
+         "used": null,
+         "free": null,
+         "fs": null,
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 41,
+          "hours": 9000,
+          "attrs": {},
+          "nvme_used": 3,
+          "media_errors": 0
+         }
+        }
+       ],
+       "unassigned": [
+        {
+         "name": "dev1",
+         "device": "sdf",
+         "id": "MODELE_0T_SDF",
+         "type": null,
+         "status": null,
+         "color": null,
+         "temp": 31,
+         "errors": 0,
+         "spun_down": false,
+         "rotational": true,
+         "capacity": 512000000000,
+         "size": null,
+         "used": null,
+         "free": null,
+         "fs": null,
+         "mounted": true,
+         "smart": {
+          "at": 1798377968,
+          "passed": true,
+          "temp": 31,
+          "hours": 2600,
+          "attrs": {
+           "5": 0,
+           "187": 0,
+           "197": 0,
+           "198": 0,
+           "199": 0
+          }
+         }
+        }
+       ],
+       "pools": [
+        {
+         "name": "cache",
+         "fs": "btrfs",
+         "mounted": true,
+         "health": "ONLINE",
+         "errors": 0,
+         "size": 1000000000000,
+         "used": 380000000000,
+         "free": 620000000000,
+         "redundant": true,
+         "members": [
+          "cache",
+          "cache2"
+         ]
+        }
+       ],
+       "zpools": []
+      },
+      "health": {
+       "actions_enabled": true,
+       "agent": "tower",
+       "arch": "x86_64",
+       "audit": {
+        "hash": "da6e007b04ad2e4844c5ce995a94898edd061da73641d4af999b0e22aadcd1f4",
+        "seq": 1,
+        "size": 48000
+       },
+       "cert_not_after": 1824299168,
+       "clock": "unknown",
+       "clock_ok": true,
+       "config": {
+        "bind_roots": [],
+        "local_images": [],
+        "mounts": [],
+        "prune_keep": 3,
+        "smart_interval_s": 3600,
+        "ssh_user": null,
+        "stack_roots": [
+         "/opt"
+        ],
+        "templates_enabled": true,
+        "smart_ids": [
+         5,
+         187,
+         197,
+         198,
+         199
+        ],
+        "audit_max_mb": 200
+       },
+       "mode": "unraid",
+       "policy": {
+        "container_restart_requires_signature": true,
+        "critical_requires_cli": false,
+        "monitoring_without_signature": true,
+        "ssh_open_min_level": "critique"
+       },
+       "protocols": [
+        1
+       ],
+       "remote_update": false,
+       "sig_failures": 0,
+       "signers": [
+        {
+         "fingerprint": "8949:3d06:80f8:724b:9fc6:3a73:3dd6:6531",
+         "id": "passkey-signature-1",
+         "max_level": "critique",
+         "type": "webauthn"
+        }
+       ],
+       "started": 1797342428,
+       "time": 1798379164,
+       "uptime": 1036740,
+       "v": 1,
+       "version": "0.2.0"
+      },
+      "mounts": {
+       "mounts": []
+      },
+      "parity": {
+       "action": "check P",
+       "correcting": false,
+       "errors": 0,
+       "eta": 31000,
+       "history": [
+        {
+         "action": "check P",
+         "date": "2025 Dec  1 03:00:01",
+         "duration": 50100,
+         "errors": 0,
+         "exit": 0,
+         "speed": "189.8 MB/s"
+        },
+        {
+         "action": "check P",
+         "date": "2025 Nov  1 03:00:01",
+         "duration": 50000,
+         "errors": 2,
+         "exit": 0,
+         "speed": "190.1 MB/s"
+        }
+       ],
+       "last_end": 1796132768,
+       "last_exit": 0,
+       "last_start": 1796046368,
+       "paused": false,
+       "permille": 420,
+       "running": true,
+       "speed": 178000000,
+       "since": 1798342768,
+       "paused_at": null,
+       "size": 12000000000000
+      },
+      "shares": {
+       "smb": true,
+       "nfs": true,
+       "shares": [
+        {
+         "name": "appdata",
+         "comment": "Données des dockers",
+         "free": 620000000000,
+         "used": 380000000000,
+         "include": "",
+         "cache": "only",
+         "pool": "cache",
+         "streams": 42,
+         "smb": null,
+         "nfs": false,
+         "nfs_security": null
+        },
+        {
+         "name": "films",
+         "comment": "Films et séries",
+         "free": 11000000000000,
+         "used": 17000000000000,
+         "include": "",
+         "cache": "yes",
+         "pool": "cache",
+         "streams": 3,
+         "smb": {
+          "security": "secure",
+          "hidden": false
+         },
+         "nfs": true,
+         "nfs_security": "private"
+        },
+        {
+         "name": "photos",
+         "comment": "Photos de famille",
+         "free": 11000000000000,
+         "used": 17000000000000,
+         "include": "",
+         "cache": "yes",
+         "pool": "cache",
+         "streams": 0,
+         "smb": {
+          "security": "private",
+          "hidden": false
+         },
+         "nfs": true,
+         "nfs_security": "private"
+        },
+        {
+         "name": "sauvegardes",
+         "comment": "",
+         "free": 11000000000000,
+         "used": 17000000000000,
+         "include": "",
+         "cache": "no",
+         "pool": "cache",
+         "streams": 1,
+         "smb": {
+          "security": "private",
+          "hidden": false
+         },
+         "nfs": false,
+         "nfs_security": null
+        }
+       ]
+      },
+      "stacks": {
+       "docker_error": null,
+       "other": [],
+       "stacks": []
+      },
+      "system": {
+       "apt": null,
+       "clock": "unknown",
+       "cpu_permille": 121,
+       "cpus": 8,
+       "disks": [
+        {
+         "avail": 30800000000,
+         "fs": "ext4",
+         "mount": "/",
+         "size": 32000000000,
+         "source": "/dev/sda1",
+         "used": 1200000000
+        }
+       ],
+       "hostname": "tower",
+       "kernel": "6.12.24-Unraid",
+       "load": [
+        "0.40",
+        "0.37",
+        "0.35"
+       ],
+       "mem_available": 20000000000,
+       "mem_total": 32000000000,
+       "os": "Unraid 7.1.4",
+       "reboot_required": false,
+       "swap_free": 0,
+       "swap_total": 0,
+       "time": 1798379164,
+       "uptime": 1036800,
+       "macs": [
+        "02:00:00:00:00:02"
+       ],
+       "net": 3365941
+      },
+      "server": {
+       "name": "stockage",
+       "comment": "Media server",
+       "model": "Custom",
+       "license": "Plus",
+       "version": "7.1.4",
+       "cpu": "Processeur de test à 4 cœurs @ 3.40GHz",
+       "cores": [
+        180,
+        90,
+        240,
+        60,
+        130,
+        70,
+        150,
+        50
+       ],
+       "zfs_cache": null,
+       "board": "Carte de test",
+       "bios": "BIOS 1.20",
+       "bios_date": "03/14/2023",
+       "flash": {
+        "size": 32000000000,
+        "used": 1200000000
+       },
+       "log": {
+        "size": 134217728,
+        "used": 9000000
+       },
+       "docker": {
+        "size": 21474836480,
+        "used": 9000000000
+       },
+       "docker_folder": false,
+       "mover": false,
+       "users": [
+        {
+         "name": "lea",
+         "desc": "Médias",
+         "password": true,
+         "write": 2,
+         "read": 3
+        },
+        {
+         "name": "root",
+         "desc": "Console and webGui login account",
+         "password": true,
+         "write": null,
+         "read": null
+        }
+       ],
+       "ports": [
+        {
+         "name": "bond0",
+         "up": true,
+         "speed": 2000,
+         "duplex": "full",
+         "mtu": 1500,
+         "bond": "fault-tolerance (active-backup)",
+         "rx": 3300000,
+         "tx": 120000,
+         "rx_total": 1000000000000,
+         "tx_total": 100000000000,
+         "errors": 0,
+         "drops": 0
+        },
+        {
+         "name": "eth0",
+         "up": true,
+         "speed": 1000,
+         "duplex": "full",
+         "mtu": 1500,
+         "bond": null,
+         "rx": 3300000,
+         "tx": 120000,
+         "rx_total": 1000000000000,
+         "tx_total": 100000000000,
+         "errors": 0,
+         "drops": 0
+        },
+        {
+         "name": "eth1",
+         "up": false,
+         "speed": null,
+         "duplex": "",
+         "mtu": 1500,
+         "bond": null,
+         "rx": 0,
+         "tx": 0,
+         "rx_total": 0,
+         "tx_total": 0,
+         "errors": 0,
+         "drops": 0
+        }
+       ]
+      }
+     },
+     "down_since": null,
+     "error": null,
+     "last_ok": 1798379164,
+     "ok": true
+    },
+    "mode": "unraid",
+    "name": "Tower",
+    "port": 8130,
+    "ssh_port": 22,
+    "state": "active",
+    "thresholds": {},
+    "vmid": 101
+   }
+  ],
+  "now": 1798379168,
+  "probes": [
+   {
+    "id": 1,
+    "name": "Notes",
+    "url": "https://notes.example.com",
+    "status": 200,
+    "active": 1,
+    "fingerprint": null,
+    "created": 1795787168,
+    "live": {
+     "ok": true,
+     "error": null,
+     "down_since": null,
+     "last_ok": 1798379148,
+     "data": {
+      "ms": 84
+     }
+    }
+   },
+   {
+    "id": 2,
+    "name": "Photos",
+    "url": "https://photos.example.com",
+    "status": 200,
+    "active": 1,
+    "fingerprint": null,
+    "created": 1795787168,
+    "live": {
+     "ok": true,
+     "error": null,
+     "down_since": null,
+     "last_ok": 1798379148,
+     "data": {
+      "ms": 131
+     }
+    }
+   },
+   {
+    "id": 3,
+    "name": "Vidéo",
+    "url": "https://video.example.com",
+    "status": 200,
+    "active": 1,
+    "fingerprint": null,
+    "created": 1795787168,
+    "live": {
+     "ok": false,
+     "error": "code 502, 200 attendu",
+     "down_since": 1798378268,
+     "last_ok": 1798378268,
+     "data": {
+      "ms": null
+     }
+    }
+   }
+  ],
+  "version": "0.2.0",
+  "links": {
+   "media/jellyfin": {
+    "url": "https://films.example.com",
+    "click": "site"
+   },
+   "media/photos": {
+    "url": "https://photos.example.com",
+    "click": "ask"
+   },
+   "services/notes": {
+    "url": "https://notes.example.com",
+    "click": "config"
+   }
+  }
+ },
+ "alerts": [
+  {
+   "acked": null,
+   "body": "code 502, 200 attendu",
+   "event": 0,
+   "id": 9,
+   "key": "probe:3:9",
+   "link": "/probes",
+   "opened": 1798378268,
+   "resolved": null,
+   "sent": 1798378268,
+   "severity": 3,
+   "source": "probe:3",
+   "title": "Vidéo : ne répond pas"
+  },
+  {
+   "acked": null,
+   "body": "90.6 %",
+   "event": 0,
+   "id": 8,
+   "key": "agent:services:8",
+   "link": "/machines/services",
+   "opened": 1798361168,
+   "resolved": null,
+   "sent": 1798361168,
+   "severity": 1,
+   "source": "agent:services",
+   "title": "Services : disque / plein à plus de 90 %"
+  },
+  {
+   "acked": null,
+   "body": "code 1",
+   "event": 0,
+   "id": 7,
+   "key": "agent:services:7",
+   "link": "/machines/services",
+   "opened": 1798371968,
+   "resolved": 1798377368,
+   "sent": 1798371968,
+   "severity": 2,
+   "source": "agent:services",
+   "title": "Services : conteneur notes-sauvegarde arrêté"
+  },
+  {
+   "acked": null,
+   "body": "192.0.2.50",
+   "event": 1,
+   "id": 6,
+   "key": "dashboard:6",
+   "link": "/settings",
+   "opened": 1798119968,
+   "resolved": 1798119968,
+   "sent": 1798119968,
+   "severity": 2,
+   "source": "dashboard",
+   "title": "Connexion depuis un nouvel appareil"
+  },
+  {
+   "acked": null,
+   "body": "",
+   "event": 0,
+   "id": 5,
+   "key": "opnsense:2:5",
+   "link": "/integrations",
+   "opened": 1797860768,
+   "resolved": 1797861188,
+   "sent": 1797860768,
+   "severity": 3,
+   "source": "opnsense:2",
+   "title": "Pare-feu : passerelle VPN_A hors ligne"
+  }
+ ],
+ "updates": {
+  "checked": 1798361168,
+  "images": [
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "jellyfin/jellyfin:latest",
+    "newer": null,
+    "outdated": [
+     {
+      "container": "jellyfin",
+      "digests": [],
+      "local": false,
+      "machine": "media",
+      "stack": "video"
+     }
+    ],
+    "status": "update",
+    "uses": [
+     {
+      "container": "jellyfin",
+      "digests": [],
+      "local": false,
+      "machine": "media",
+      "stack": "video"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "adguard/adguardhome:latest",
+    "newer": null,
+    "outdated": [
+     {
+      "container": "adguard",
+      "digests": [],
+      "local": false,
+      "machine": "services",
+      "stack": "dns"
+     }
+    ],
+    "status": "update",
+    "uses": [
+     {
+      "container": "adguard",
+      "digests": [],
+      "local": false,
+      "machine": "services",
+      "stack": "dns"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "ghcr.io/example/demandes:latest",
+    "newer": null,
+    "outdated": [],
+    "status": "current",
+    "uses": [
+     {
+      "container": "demandes",
+      "digests": [],
+      "local": false,
+      "machine": "media",
+      "stack": "video"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "ghcr.io/example/photos:2",
+    "newer": null,
+    "outdated": [],
+    "status": "current",
+    "uses": [
+     {
+      "container": "photos",
+      "digests": [],
+      "local": false,
+      "machine": "media",
+      "stack": "photos"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "postgres:17",
+    "newer": "18",
+    "outdated": [],
+    "status": "current",
+    "uses": [
+     {
+      "container": "photos-db",
+      "digests": [],
+      "local": false,
+      "machine": "media",
+      "stack": "photos"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "ghcr.io/example/notes:latest",
+    "newer": null,
+    "outdated": [],
+    "status": "current",
+    "uses": [
+     {
+      "container": "notes",
+      "digests": [],
+      "local": false,
+      "machine": "services",
+      "stack": "notes"
+     }
+    ]
+   },
+   {
+    "checked": 1798361168,
+    "error": null,
+    "image": "busybox:latest",
+    "newer": null,
+    "outdated": [],
+    "status": "current",
+    "uses": [
+     {
+      "container": "notes-sauvegarde",
+      "digests": [],
+      "local": false,
+      "machine": "services",
+      "stack": "notes"
+     }
+    ]
+   }
+  ]
+ },
+ "templates": {
+  "templates": [
+   {
+    "id": 2,
+    "name": "jellyfin",
+    "updated": 1797601568,
+    "yaml": "name: jellyfin\ndescription: \"Films et séries\"\ntargets: []\nvariables:\n  - {key: PORT, type: port, default: 8097, label: \"Page web\"}\n  - {key: CONFIG, type: path, default: \"/opt/jellyfin/config\", label: \"Réglages\"}\n  - {key: FILMS, type: path, default: \"/mnt/films\", label: \"Tes films\"}\n  - {key: TZ, type: text, default: \"America/Toronto\", label: \"Fuseau horaire\"}\ncompose: |\n  services:\n    jellyfin:\n      image: jellyfin/jellyfin:10\n      restart: unless-stopped\n      ports:\n        - \"${PORT}:8096\"\n      volumes:\n        - \"${CONFIG}:/config\"\n        - \"${FILMS}:/media:ro\"\n      environment:\n        - \"TZ=${TZ}\"\n"
+   },
+   {
+    "id": 1,
+    "name": "uptime-kuma",
+    "updated": 1797601568,
+    "yaml": "name: uptime-kuma\ndescription: \"Surveillance HTTP\"\ntargets: []\nvariables:\n  - {key: PORT, type: port, default: 3001, label: \"Page web\"}\n  - {key: DATA, type: path, default: \"/opt/uptime-kuma/data\", label: \"Données\"}\ncompose: |\n  services:\n    kuma:\n      image: louislam/uptime-kuma:1\n      restart: unless-stopped\n      ports:\n        - \"${PORT}:3001\"\n      volumes:\n        - \"${DATA}:/app/data\"\n"
+   }
+  ]
+ },
+ "audit": {
+  "chain": {
+   "count": 10,
+   "ok": true
+  },
+  "entries": [
+   {
+    "action": "config",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "8a9d28d5e073a0de54ce0d65d2d07389ff99d9e6405ad81dbd346fcc7e01cd86",
+    "result": "done",
+    "seq": 10,
+    "target": "POST /api/backup",
+    "ts": 1798353968,
+    "hash": "6f783746d71c193bdf9e91e17931a457dd0581bb1f5a20f86f46a0ae5bd0a988"
+   },
+   {
+    "action": "ssh.session",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "16754dabde88aaf7526b0aebfbf3098e5cbe9e91167d8e1c075318dd17e0f7d8",
+    "result": "closed",
+    "seq": 9,
+    "target": "media",
+    "ts": 1798328768,
+    "user": "admin",
+    "duration_s": 412,
+    "hash": "8a9d28d5e073a0de54ce0d65d2d07389ff99d9e6405ad81dbd346fcc7e01cd86"
+   },
+   {
+    "action": "ssh.session",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "e8fc887193ed378514741cad863415d6dc34f2654382d05adb6e3acf69ec445a",
+    "result": "open",
+    "seq": 8,
+    "target": "media",
+    "ts": 1798303568,
+    "user": "admin",
+    "hash": "16754dabde88aaf7526b0aebfbf3098e5cbe9e91167d8e1c075318dd17e0f7d8"
+   },
+   {
+    "action": "relay",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "a2c10f6c361be9bf66792c55ae0d000364d899c4f77741cb3ffa38b24c04778d",
+    "result": "accepted",
+    "seq": 7,
+    "target": "media/jellyfin",
+    "ts": 1798278368,
+    "what": "container.restart",
+    "hash": "e8fc887193ed378514741cad863415d6dc34f2654382d05adb6e3acf69ec445a"
+   },
+   {
+    "action": "login",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "54a3a212f31ee90a462cc008a4e497d2386a957fed3ff8b9d0bb156dfd56c82e",
+    "result": "done",
+    "seq": 6,
+    "target": "",
+    "ts": 1798253168,
+    "hash": "a2c10f6c361be9bf66792c55ae0d000364d899c4f77741cb3ffa38b24c04778d"
+   },
+   {
+    "action": "login",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "dd2b90e2eebc44821bebfe233d0302a188904b9c2c1feb6d94b0227856d931ab",
+    "result": "failed",
+    "seq": 5,
+    "target": "",
+    "ts": 1798227968,
+    "step": "password",
+    "hash": "54a3a212f31ee90a462cc008a4e497d2386a957fed3ff8b9d0bb156dfd56c82e"
+   },
+   {
+    "action": "relay",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "7032d65ffb8f7c44642d717bcf8a2fc520ae26be507068d175d3b9fc03efa3b7",
+    "result": "accepted",
+    "seq": 4,
+    "target": "services/services",
+    "ts": 1798202768,
+    "what": "apt.upgrade",
+    "hash": "dd2b90e2eebc44821bebfe233d0302a188904b9c2c1feb6d94b0227856d931ab"
+   },
+   {
+    "action": "relay",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "08848dca5115ab12f3c32ebde038e4d11ad933650ad6b121eee5d07eea4fa8bf",
+    "result": "accepted",
+    "seq": 3,
+    "target": "media/video",
+    "ts": 1798177568,
+    "what": "stack.update",
+    "hash": "7032d65ffb8f7c44642d717bcf8a2fc520ae26be507068d175d3b9fc03efa3b7"
+   },
+   {
+    "action": "config",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "5126e0acd125bbda25ae9885f40b147be6c6f6375a0b87d1a1cd2d58e7a7e836",
+    "result": "done",
+    "seq": 2,
+    "target": "POST /api/probes",
+    "ts": 1798152368,
+    "hash": "08848dca5115ab12f3c32ebde038e4d11ad933650ad6b121eee5d07eea4fa8bf"
+   },
+   {
+    "action": "login",
+    "actor": "admin",
+    "ip": "192.0.2.50",
+    "prev": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "result": "done",
+    "seq": 1,
+    "target": "",
+    "ts": 1798127168,
+    "hash": "5126e0acd125bbda25ae9885f40b147be6c6f6375a0b87d1a1cd2d58e7a7e836"
+   }
+  ]
+ },
+ "sessions": [
+  {
+   "agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome",
+   "created": 1798379108,
+   "current": 1,
+   "id": 1,
+   "ip": "192.0.2.50",
+   "seen": 1798379167
+  }
+ ],
+ "channels": [
+  {
+   "active": 1,
+   "config": {
+    "topic": "infra",
+    "url": "https://ntfy.example.com"
+   },
+   "has_secret": 0,
+   "id": 1,
+   "last_error": null,
+   "min_severity": 0,
+   "name": "telephone",
+   "type": "ntfy"
+  }
+ ],
+ "push": {
+  "devices": [],
+  "key": "BF7lfl8NXOo-YxVt0FYQJADkWlNkWMMuDZYlvIi_KE7BSgCvfPIw30L8_IiSNkbhGrJ01WS_BTVTOaO1lrCbPmE"
+ },
+ "state": {
+  "setup": false,
+  "lang": "fr",
+  "reset": false,
+  "terminal": true
+ }
+}

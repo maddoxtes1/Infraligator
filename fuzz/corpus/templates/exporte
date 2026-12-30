@@ -1,0 +1,12 @@
+name: exemple2
+description: "Essai"
+variables:
+  - {key: MOT_DE_PASSE, type: secret}
+compose: |
+  services:
+    a:
+      image: x
+      environment:
+        MOT_DE_PASSE: "${MOT_DE_PASSE}"
+firewall_checklist:
+  - "Ouvrir 80"

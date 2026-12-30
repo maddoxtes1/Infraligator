@@ -1,0 +1,1 @@
+{"services":{"a":{"image":"x","privileged":true,"volumes":[{"type":"bind","source":"/etc","target":"/x"}],"ports":[]}}}

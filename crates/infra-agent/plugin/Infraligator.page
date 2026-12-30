@@ -1,0 +1,84 @@
+Menu="Utilities"
+Title="Infraligator"
+Icon="infraligator.png"
+Tag="heartbeat"
+Markdown="false"
+---
+<?php
+// SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
+$ig_fr = strpos($_SESSION['locale'] ?? '', 'fr') === 0;
+$ig = function ($fr, $en) use ($ig_fr) { echo htmlspecialchars($ig_fr ? $fr : $en); };
+?>
+<style>
+#ig{max-width:900px} #ig section{margin:0 0 24px} #ig dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 24px;margin:12px 0}
+#ig dt{opacity:.75} #ig dd{margin:0} #ig pre{white-space:pre-wrap;max-height:320px;overflow:auto;padding:12px} #ig [hidden]{display:none!important}
+</style>
+<div id="ig">
+  <section>
+    <h3><?php $ig('État de l’agent', 'Agent status'); ?></h3>
+    <dl>
+      <dt><?php $ig('Agent', 'Agent'); ?></dt><dd id="ig-state" role="status">…</dd>
+      <dt>Version</dt><dd id="ig-version">…</dd>
+      <dt>Dashboard</dt><dd id="ig-dash">…</dd>
+      <dt><?php $ig('Droits du dashboard', 'What the dashboard may do'); ?></dt><dd id="ig-rights">…</dd>
+    </dl>
+    <p id="ig-route" hidden></p>
+    <button type="button" data-do="start" id="ig-start" hidden><?php $ig('Démarrer', 'Start'); ?></button>
+    <button type="button" data-do="stop" id="ig-stop" hidden><?php $ig('Arrêter', 'Stop'); ?></button>
+    <button type="button" data-do="actions-on" id="ig-on" hidden><?php $ig('Permettre les actions signées', 'Allow signed actions'); ?></button>
+    <button type="button" data-do="actions-off" id="ig-off" hidden><?php $ig('Repasser en lecture seule', 'Back to read only'); ?></button>
+    <button type="button" data-do="log"><?php $ig('Voir le journal', 'Show the log'); ?></button>
+    <p id="ig-msg" role="alert"></p>
+    <pre id="ig-log" hidden></pre>
+  </section>
+  <section>
+    <h3 id="ig-join-title"><?php $ig('Relier au dashboard', 'Connect to the dashboard'); ?></h3>
+    <p><?php $ig('Dans le dashboard : « + Ajouter », « Une machine », type Unraid. Colle ici le code affiché. Il sert une seule fois, pendant 15 minutes.', 'In the dashboard: "+ Add", "A machine", type Unraid. Paste the code shown here. It works once, for 15 minutes.'); ?></p>
+    <input type="text" id="ig-code" maxlength="19" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH-JKMN-PQRS" aria-label="Code">
+    <button type="button" id="ig-join"><?php $ig('Relier', 'Connect'); ?></button>
+    <button type="button" data-do="cancel" id="ig-cancel" hidden><?php $ig('Annuler', 'Cancel'); ?></button>
+    <pre id="ig-joinlog" hidden></pre>
+  </section>
+  <p><?php $ig('Les mises à jour se font depuis le dashboard, page « Versions » : elles sont signées et vérifiées ici. Pour désinstaller : onglet Plugins, « Supprimer ». Le lien avec le dashboard est alors effacé de ce serveur.', 'Updates are done from the dashboard, "Versions" page: they are signed, and checked here. To uninstall: Plugins tab, "Remove". The link with the dashboard is then erased from this server.'); ?></p>
+</div>
+<script>
+(function () {
+  const fr = <?= $ig_fr ? 'true' : 'false' ?>, t = (a, b) => fr ? a : b, el = (id) => document.getElementById('ig-' + id);
+  let linked = false, timer;
+  const call = (what, more) => $.post('/plugins/infraligator/include/action.php', Object.assign({ csrf_token: '<?= htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES) ?>', do: what }, more), null, 'json');
+  const show = (r) => {
+    const s = r.status;
+    if (!s) { el('state').textContent = t('Inconnu', 'Unknown'); el('msg').textContent = r.text; return; }
+    linked = s.linked;
+    el('state').textContent = !s.linked ? t('Pas encore relié', 'Not connected yet') : s.running ? t('En marche', 'Running') : s.stopped ? t('Arrêté par toi', 'Stopped by you') : t('Arrêté', 'Stopped');
+    el('version').textContent = s.version;
+    el('dash').textContent = s.linked ? s.dashboard.join(', ') + ' → ' + s.listen : '-';
+    el('rights').textContent = !s.linked ? '-' : s.actions ? t('Lire, et agir avec ta signature', 'Read, and act with your signature') : t('Lire seulement', 'Read only');
+    el('start').hidden = !s.linked || s.running; el('stop').hidden = !s.linked || !s.running;
+    el('on').hidden = !s.linked || s.actions; el('off').hidden = !s.linked || !s.actions;
+    el('route').hidden = !s.route;
+    el('route').textContent = s.route ? t('Attention : ce serveur joint le dashboard par une route qu’Unraid oublie au redémarrage. Ajoute cette ligne à la fin de /boot/config/go : ', 'Warning: this server reaches the dashboard through a route that Unraid forgets on reboot. Add this line at the end of /boot/config/go: ') + s.route : '';
+    el('join-title').textContent = s.linked ? t('Relier de nouveau, ou à un autre dashboard', 'Connect again, or to another dashboard') : t('Relier au dashboard', 'Connect to the dashboard');
+    el('join').hidden = s.joining; el('cancel').hidden = !s.joining;
+    el('joinlog').hidden = !s.join_log; el('joinlog').textContent = s.join_log;
+    clearTimeout(timer); timer = setTimeout(load, s.joining ? 1500 : 10000);
+  };
+  const load = () => call('status').done(show).fail(() => { clearTimeout(timer); timer = setTimeout(load, 10000); });
+  const run = (what, more) => {
+    el('msg').textContent = '…';
+    call(what, more).done((r) => {
+      if (what === 'log') { el('log').hidden = false; el('log').textContent = r.text; el('msg').textContent = ''; } else el('msg').textContent = r.text;
+      load();
+    }).fail((x) => { el('msg').textContent = t('Échec : ', 'Failed: ') + x.status; });
+  };
+  document.querySelectorAll('#ig [data-do]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.do === 'actions-on' && !confirm(t('Le dashboard pourra agir sur les conteneurs et la parité, et mettre l’agent à jour. Chaque action demandera ta signature.', 'The dashboard will be able to act on containers and parity, and update the agent. Each action will need your signature.'))) return;
+    run(b.dataset.do);
+  }));
+  el('join').addEventListener('click', () => {
+    if (linked && !confirm(t('L’ancien lien sera remplacé. Continuer ?', 'The old link will be replaced. Continue?'))) return;
+    run(linked ? 'rejoin' : 'join', { code: el('code').value }); el('code').value = '';
+  });
+  load();
+})();
+</script>

@@ -1,0 +1,40 @@
+# Espace de travail à part : rien d'ici n'entre dans les programmes livrés.
+[workspace]
+
+[package]
+name = "infra-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 AND LicenseRef-Commons-Clause"
+publish = false
+
+[dependencies]
+infra-common = { path = "../crates/infra-common" }
+infra-proto = { path = "../crates/infra-proto", features = ["verify"] }
+libfuzzer-sys = "0.4"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+[profile.release]
+debug = 1
+overflow-checks = true
+debug-assertions = true
+
+[[bin]]
+name = "signatures"
+path = "targets/signatures.rs"
+test = false
+
+[[bin]]
+name = "passkeys"
+path = "targets/passkeys.rs"
+test = false
+
+[[bin]]
+name = "templates"
+path = "targets/templates.rs"
+test = false
+
+[[bin]]
+name = "agent"
+path = "targets/agent.rs"
+test = false

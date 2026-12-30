@@ -1,0 +1,25 @@
+# Exemple. Remplace les adresses 192.0.2.x par les tiennes.
+services:
+  dashboard:
+    image: infra-dash:local
+    build: ..
+    restart: unless-stopped
+    # Seul le proxy HTTPS doit pouvoir joindre ce port (règle de pare-feu).
+    ports: ["192.0.2.10:8140:8140"]
+    environment:
+      # Sans ces deux réglages : accès direct par https://ADRESSE_IP:8140.
+      # Adresse du proxy telle que vue par le conteneur. Toute autre est refusée.
+      INFRA_DASH_TRUSTED_PROXIES: "192.0.2.1"
+      # Adresse du dashboard : toute autre est refusée dès la première page.
+      INFRA_DASH_ORIGIN: "https://infra.example.com"
+      # Deuxième copie des sauvegardes, sur un partage monté :
+      # INFRA_DASH_BACKUP_COPY: "/copie"
+    volumes: ["data:/data"] # et "/mnt/nas/infra:/copie"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    logging: { options: { max-size: 10m, max-file: "5" } }
+volumes:
+  data:

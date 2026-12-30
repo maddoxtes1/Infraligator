@@ -1,0 +1,39 @@
+[Unit]
+Description=infra-agent (service réseau, sans droits root)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=infra-agent
+Group=infra-agent
+@DOCKER@
+ExecStart=/usr/local/bin/infra-agent run --config /etc/infra-agent/config.json
+Restart=always
+RestartSec=5
+StateDirectory=infra-agent
+StateDirectoryMode=0700
+LogsDirectory=infra-agent
+LogsDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

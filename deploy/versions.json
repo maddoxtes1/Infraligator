@@ -1,0 +1,202 @@
+{
+  "v": 1,
+  "releases": [
+    {
+      "version": "0.10.6",
+      "date": "2026-12-30",
+      "fr": [
+        "Passkeys sans acheter de domaine : à l'installation, le serveur crée lui-même le certificat d'un nom à toi, comme infraligator.internal.",
+        "Une page « Ajouter cet appareil » explique quoi faire, une seule fois, sur Windows, Mac, Linux, Android et iPhone, avec l'empreinte à comparer.",
+        "L'installation pose deux questions simples : l'adresse du serveur, puis par nom (recommandé) ou par adresse IP (possible, pas recommandé). Un dashboard déjà installé garde sa façon d'ouvrir et ne demande rien.",
+        "« Passer à X » prévient quand une version n'est peut-être qu'une version d'essai, et propose de copier les données avant.",
+        "Sécurité : le certificat ne vaut que pour ce seul nom, et le dashboard lui-même ne peut pas lire sa clé."
+      ],
+      "en": [
+        "Passkeys without buying a domain: during installation the server creates the certificate for a name of yours, such as infraligator.internal.",
+        "An \"Add this device\" page explains what to do, once, on Windows, Mac, Linux, Android and iPhone, with the fingerprint to compare.",
+        "The installer asks two simple questions: the server's address, then by name (recommended) or by IP address (possible, not recommended). A dashboard already installed keeps the way it opens and asks nothing.",
+        "\"Switch to X\" warns when a version may only be a test version, and offers to copy the data first.",
+        "Security: the certificate is only valid for that single name, and the dashboard itself cannot read its key."
+      ]
+    },
+    {
+      "version": "0.10.5",
+      "date": "2026-12-30",
+      "fr": [
+        "Unraid : tu peux changer un docker d'ici, avec les mêmes cases que dans Unraid (image, réseau, ports, dossiers, variables). C'est Unraid qui le refait, donc il reste modifiable là-bas aussi.",
+        "Unraid : « Un docker sur Unraid » dans le menu « Ajouter » en installe un nouveau.",
+        "Si le docker ne démarre pas avec sa nouvelle config, l'ancienne revient toute seule et la raison est affichée.",
+        "Sécurité : chaque changement demande ta signature. Le mode privilégié, un appareil ou un dossier sensible demandent une signature critique. Les mots de passe déjà gardés dans Unraid ne sont jamais affichés."
+      ],
+      "en": [
+        "Unraid: you can change a container from here, with the same fields as in Unraid (image, network, ports, folders, variables). Unraid itself rebuilds it, so it can still be edited there.",
+        "Unraid: \"A container on Unraid\" in the \"Add\" menu installs a new one.",
+        "If the container does not start with its new settings, the previous ones come back on their own and the reason is shown.",
+        "Security: every change asks for your signature. Privileged mode, a device or a sensitive folder ask for a critical signature. Passwords already kept in Unraid are never shown."
+      ]
+    },
+    {
+      "version": "0.10.4",
+      "date": "2026-12-30",
+      "fr": [
+        "Accueil : un même graphique peut montrer plusieurs machines, une couleur chacune, avec leur nom et leur dernier chiffre.",
+        "Graphiques : deux périodes de plus, 3 heures et 1 an.",
+        "La page « Réseau » devient des blocs de l'accueil : passerelles, VPN, système d'OPNsense, sites surveillés et leur temps de réponse. « Tout OPNsense » les place d'un coup.",
+        "Les alertes se règlent dans la config de chaque machine et de chaque Proxmox, avec un seuil à part pour un disque si tu veux. Tes anciens seuils sont gardés.",
+        "Le menu « Alertes et langue » est parti : la langue est dans Apparence, l'heure du résumé et les heures calmes dans Notifications.",
+        "Docker désactivé ou absent sur une machine : un badge gris le dit, et rien d'inutile n'est proposé. Pareil pour une machine sans Docker Compose.",
+        "Accueil : chaque docker et chaque machine a son image dans les listes, avec un réglage pour les cacher. Un docker arrêté affiche de nouveau « arrêté ».",
+        "plex-anime-downloader a son image."
+      ],
+      "en": [
+        "Home page: one chart can show several machines, one color each, with their name and latest value.",
+        "Charts: two more periods, 3 hours and 1 year.",
+        "The \"Network\" page becomes home page blocks: gateways, VPN, OPNsense system, watched sites and their answer times. \"All of OPNsense\" adds them at once.",
+        "Alert thresholds are set in the settings of each machine and each Proxmox, with a separate one for a single disk if you want. Your previous thresholds are kept.",
+        "The \"Alerts and language\" menu is gone: language is in Appearance, summary time and quiet hours are in Notifications.",
+        "Docker disabled or absent on a machine: a gray badge says so, and nothing useless is offered. Same for a machine without Docker Compose.",
+        "Home page: every container and machine shows its picture in lists, with a setting to hide them. A stopped container says \"stopped\" again.",
+        "plex-anime-downloader has its picture."
+      ]
+    },
+    {
+      "version": "0.10.3",
+      "date": "2026-12-30",
+      "fr": [
+        "Mises à jour : un docker créé par Unraid se met à jour d'ici, avec la commande d'Unraid.",
+        "« Passer à la version plus récente » change la version dans le compose et relance. Si le docker ne tient pas debout, l'ancienne revient.",
+        "Quand il n'y a pas de bouton, la page dit pourquoi et quoi faire.",
+        "Accueil : un bloc et une donnée s'agrandissent par tous les bords et tous les coins, et le contenu suit la taille du bloc.",
+        "Contour, ligne dessous ou ligne à droite, au choix pour chaque donnée ou pour tout un bloc. Étiquettes redessinées.",
+        "« Grouper par » est une petite liste sur Machines et Docker. Un docker sans stack est rangé sous sa vraie machine.",
+        "Connexion en deux écrans : le mot de passe, puis le code. Dans la fenêtre de signature, la phrase secrète reste toujours visible.",
+        "Terminal : le bouton « root ? » et son encadré sont enlevés."
+      ],
+      "en": [
+        "Updates: a container created by Unraid can be updated from here, with Unraid's own command.",
+        "\"Move to the newer version\" changes the version in the compose file and restarts. If the container does not stay up, the old one comes back.",
+        "When there is no button, the page says why and what to do.",
+        "Home page: blocks and data resize from every edge and corner, and the content follows the size of its block.",
+        "Outline, line below or line on the right, for each data item or a whole block. Tags have a new look.",
+        "\"Group by\" is a small list on Machines and Docker. A container without a stack is listed under its real machine.",
+        "Two-screen login: the password, then the code. In the signing window, the passphrase field always stays in view.",
+        "Terminal: the \"root ?\" button and its box are gone."
+      ]
+    },
+    {
+      "version": "0.10.2",
+      "date": "2026-12-30",
+      "fr": [
+        "Unraid : la page séparée est partie. Tout ce qu'elle montrait se place sur l'accueil : bloc par bloc, donnée par donnée, ou d'un coup avec « Tout Unraid ».",
+        "Nouveaux blocs Unraid : vue d'ensemble, cache et pools, serveur, cartes réseau, et la parité avec son bouton.",
+        "La vitesse des vérifications de parité passées s'affiche en clair. Quelques octets de cache ZFS inutilisé ne s'affichent plus."
+      ],
+      "en": [
+        "Unraid: the separate page is gone. Everything it showed goes on the home page: block by block, item by item, or all at once with \"All of Unraid\".",
+        "New Unraid blocks: overview, cache and pools, server, network cards, and parity with its button.",
+        "The speed of past parity checks is now readable. A few bytes of unused ZFS cache are no longer shown."
+      ]
+    },
+    {
+      "version": "0.10.1",
+      "date": "2026-12-30",
+      "fr": [
+        "Après une mise à jour du dashboard, un onglet resté ouvert se recharge tout seul.",
+        "Accueil : une option met un contour autour de chaque donnée, dans un bloc ou dans tous. Les graphiques ont des lignes de repère.",
+        "L'accueil montre une fois ce qui est nouveau."
+      ],
+      "en": [
+        "After a dashboard update, a tab left open reloads by itself.",
+        "Home page: an option outlines each data item, in one block or in all. Charts have guide lines.",
+        "The home page shows once what is new."
+      ]
+    },
+    {
+      "version": "0.10.0",
+      "date": "2026-12-30",
+      "fr": [
+        "Nouvel accueil : choisis une machine, puis un bloc tout prêt, ou crée le tien avec les données que tu veux, de n'importe quelle machine.",
+        "Tout se déplace à la souris : les blocs, les données dans un bloc, et d'un bloc à l'autre. Un bloc trop petit défile.",
+        "Un clic sur une donnée change sa machine, sa forme et sa période. Processeur, mémoire et réseau : le graphique, et chaque VM ou conteneur dessous.",
+        "Plus de données de Proxmox et d'OPNsense : trafic, pression, attente du disque, swap, charge. Pour le trafic d'OPNsense, ajoute le privilège « Reporting: Traffic » à sa clé en lecture seule.",
+        "Unraid : une deuxième parité vide n'est plus comptée comme un disque absent.",
+        "Tes accueils sont gardés."
+      ],
+      "en": [
+        "New home page: pick a machine, then a ready-made block, or build your own with any data from any machine.",
+        "Everything moves with the mouse: blocks, data inside a block, and from one block to another. A block that is too small scrolls.",
+        "Click a value to change its machine, its shape and its period. CPU, memory and network: the chart, with each VM or container below.",
+        "More data from Proxmox and OPNsense: traffic, pressure, disk wait, swap, load. For OPNsense traffic, add the \"Reporting: Traffic\" privilege to its read-only key.",
+        "Unraid: an empty second parity slot no longer counts as a missing disk.",
+        "Your home pages are kept."
+      ]
+    },
+    {
+      "version": "0.9.0",
+      "date": "2026-12-30",
+      "fr": [
+        "Page « Unraid » : l'array, chaque disque avec sa température et sa santé, la parité, le cache, les disques non assignés, les partages, les comptes, le processeur et le réseau.",
+        "Une phrase en haut dit si tout va bien, ou ce qui demande un regard.",
+        "Alerte si une parité en cours trouve des erreurs, ou si un disque manque dans un pool.",
+        "« Tout mettre à jour » s'occupe aussi des machines en lecture seule, Unraid compris. À partir de cette version, plus rien à taper."
+      ],
+      "en": [
+        "\"Unraid\" page: the array, each disk with its temperature and health, parity, cache, unassigned devices, shares, accounts, CPU and network.",
+        "A line at the top says if all is good, or what needs a look.",
+        "Alert if a running parity check finds errors, or if a disk is missing from a pool.",
+        "\"Update all\" also covers read-only machines, Unraid included. From this version on, nothing left to type."
+      ]
+    },
+    {
+      "version": "0.8.0",
+      "date": "2026-12-29",
+      "fr": [
+        "Plugin Unraid : dans l'onglet Plugins, avec une page pour voir si l'agent tourne, le démarrer, l'arrêter, le relier et lire son journal.",
+        "Unraid se met à jour depuis « Tout mettre à jour », si tu y permets les actions.",
+        "Un agent Unraid déjà installé devient le plugin tout seul, sans perdre son lien.",
+        "Unraid : l'agent démarre tout de suite après l'ajout, sans toucher au site d'Unraid.",
+        "Unraid : un emplacement de parité jamais utilisé ne compte plus comme une panne.",
+        "Unraid : un avertissement si la route vers le dashboard va se perdre au redémarrage."
+      ],
+      "en": [
+        "Unraid plugin: in the Plugins tab, with a page to see if the agent runs, start it, stop it, connect it and read its log.",
+        "Unraid updates from \"Update all\", if you allow actions there.",
+        "An Unraid agent already installed becomes the plugin by itself, without losing its link.",
+        "Unraid: the agent starts right after it is added, without touching the Unraid web page.",
+        "Unraid: a parity slot never used no longer counts as a failure.",
+        "Unraid: a warning if the route to the dashboard will be lost on reboot."
+      ]
+    },
+    {
+      "version": "0.7.0",
+      "date": "2026-12-29",
+      "fr": [
+        "Page « Versions » : le dashboard et chaque agent comparés à la dernière version, avec ce qui a changé.",
+        "« Tout mettre à jour » : une machine à la fois, arrêt au premier problème, retour à l'ancienne version.",
+        "Le dashboard peut se mettre à jour depuis la page, avec retour en arrière.",
+        "Ajouter une machine : la même commande partout, seul le code change.",
+        "Une page de remerciement pour ceux qui signalent une faille."
+      ],
+      "en": [
+        "\"Versions\" page: the dashboard and each agent compared with the latest version, with what changed.",
+        "\"Update all\": one machine at a time, stops at the first problem, goes back to the old version.",
+        "The dashboard can update itself from the page, and go back if it fails.",
+        "Adding a machine: the same command everywhere, only the code changes.",
+        "A thank-you page for people who report a vulnerability."
+      ]
+    },
+    {
+      "version": "0.6.1",
+      "date": "2026-12-29",
+      "fr": [
+        "OPNsense et sa VM sur une seule ligne, avec sa vraie mémoire.",
+        "« Relier cette machine » demande ce qui tourne dessus et montre les bonnes étapes."
+      ],
+      "en": [
+        "OPNsense and its VM on a single line, with its real memory.",
+        "\"Connect this machine\" asks what runs on it and shows the right steps."
+      ]
+    }
+  ],
+  "files": {}
+}
