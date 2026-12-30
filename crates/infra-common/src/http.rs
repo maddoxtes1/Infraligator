@@ -205,7 +205,8 @@ pub async fn tls_connect(tcp: impl Io + 'static, cfg: Arc<ClientConfig>, name: &
 async fn tcp(host: &str, port: u16, via_proxy: bool) -> Result<TcpStream, BoxError> {
     let proxy = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")).ok().filter(|p| via_proxy && !p.is_empty());
     let Some(proxy) = proxy else {
-        let s = TcpStream::connect((host, port)).await?;
+        // Une machine éteinte ne répond rien : ne pas faire attendre toute la durée d'une action.
+        let s = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect((host, port))).await.map_err(|_| "délai dépassé")??;
         s.set_nodelay(true)?;
         return Ok(s);
     };
