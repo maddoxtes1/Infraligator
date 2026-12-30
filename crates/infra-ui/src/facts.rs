@@ -201,7 +201,9 @@ impl Fact {
             Val::Text(_) => &[View::Text, View::Num, View::Tag],
             Val::Clock => &[View::Num, View::Text, View::Tag],
             Val::Note => &[View::Text, View::Num, View::Tag],
-            Val::List { rows, .. } if rows.iter().any(|r| r.series.is_some()) => &[View::List, View::Rich, View::Cards, View::Bars, View::Chart, View::Sum],
+            Val::List { rows, .. } if rows.iter().any(|r| r.series.is_some()) => {
+                &[View::List, View::Rich, View::Cards, View::Bars, View::Chart, View::Waves, View::Sum]
+            }
             Val::List { .. } => &[View::List, View::Rich, View::Cards, View::Bars, View::Sum],
             Val::Say { .. } => &[View::Text, View::Num, View::Tag],
             Val::Act { .. } => &[View::Text],
@@ -252,6 +254,7 @@ pub fn view_name(v: View) -> (&'static str, &'static str) {
         View::Rich => (t("Détaillée", "Detailed"), "M3 3h18M3 7h10M3 12h18M3 16h10"),
         View::Cards => (t("Cartes", "Cards"), "M3 3h7v5H3zM14 3h7v5h-7zM3 12h7v4H3zM14 12h7v4h-7z"),
         View::Bars => (t("Barres", "Bars"), "M3 4h16M3 9h10M3 14h13"),
+        View::Waves => (t("Petits graphs", "Small charts"), "M2 7l3-4 3 2 2-3M14 7l3-4 3 2 2-3M2 16l3-4 3 2 2-3M14 16l3-4 3 2 2-3"),
         View::Sum => (t("Résumé", "Summary"), "M4 10l5 5L20 4"),
     }
 }
@@ -262,10 +265,22 @@ fn per(v: f64) -> String {
     format!("{}/s", bytes(v))
 }
 
+/// Un délai : assez de chiffres pour qu'un petit délai ne devienne pas « 0 ms ».
+fn ms(v: f64) -> String {
+    let n = if v >= 10.0 || v <= 0.0 {
+        0
+    } else if v >= 1.0 {
+        1
+    } else {
+        2
+    };
+    format!("{v:.n$} ms")
+}
+
 fn show(u: Unit, v: f64) -> String {
     match u {
         Unit::Rate => per(v),
-        Unit::Ms => format!("{v:.0} ms"),
+        Unit::Ms => ms(v),
         Unit::Plain => format!("{v:.2}"),
         Unit::Pct => pct(Some(v)),
     }
@@ -735,14 +750,15 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
                     label
                 },
                 cells: vec![
-                    amount(g["delay"].as_f64(), |x| format!("{x:.0} ms")),
+                    amount(g["delay"].as_f64(), ms),
                     part(g["loss"].as_f64(), 10.0),
-                    amount(g["jitter"].as_f64(), |x| format!("{x:.1} ms")),
+                    amount(g["jitter"].as_f64(), ms),
                     txt(text_of(&g["address"]).replace('~', "")),
                     txt(text_of(&g["monitor"]).replace('~', "")),
                 ],
                 go: page(),
-                series: Some((format!("{at}gw:{}:delay", text_of(&g["name"])), Unit::Ms)),
+                // En ligne sans délai : OPNsense ne surveille pas cette passerelle.
+                series: (!up || g["delay"].is_number()).then(|| (format!("{at}gw:{}:delay", text_of(&g["name"])), Unit::Ms)),
             }
         })
         .collect();
@@ -823,7 +839,7 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
             "delay",
             t("Délai Internet", "Internet delay"),
             Val::Num {
-                text: g["delay"].as_f64().map(|d| format!("{d:.0} ms")).unwrap_or_default(),
+                text: g["delay"].as_f64().map(ms).unwrap_or_default(),
                 detail: g["loss"].as_f64().map(|p| format!("{p:.0} % {}", t("de perte", "loss"))).unwrap_or_default(),
                 unit: Unit::Ms,
                 series: vec![(format!("{at}gw:{}:delay", text_of(&g["name"])), "")],
@@ -1680,14 +1696,33 @@ fn rows_view(a: App, d: &Datum, name: String, cols: &[(&'static str, &'static st
                 {on.iter().zip(&top).map(|(i, m)| { let c = &r.cells[*i]; if many { view! { <div class="part-bar"><small>{cols[*i].1}</small>{bar(c, *m)}<small class="num">{c.text.clone()}</small></div> }.into_any() } else { bar(c, *m).into_any() } }).collect_view()}
             </div> }).collect_view()}</div> }.into_any()
         }
-        View::Chart => {
+        View::Chart | View::Waves => {
             // Le dernier chiffre : la première information qui se mesure.
             let live = |r: &Row| r.cells.iter().find(|c| c.n.is_some()).map_or_else(|| "–".to_owned(), |c| c.text.clone());
+            // Une ligne sans courbe : on dit pourquoi, au lieu d'un cadre vide.
+            let mute: Vec<&str> = rows.iter().filter(|r| r.series.is_none()).map(|r| r.name.as_str()).collect();
+            let why = if d.key == "gw" {
+                t("pas mesurée. Sa surveillance est coupée dans OPNsense (Système, Passerelles).", "not measured. Its monitoring is off in OPNsense (System, Gateways).")
+            } else {
+                t("pas de mesure", "no measurement")
+            };
+            let mute = (!mute.is_empty()).then(|| view! { <span class="muted small">{format!("{} : {why}", mute.join(", "))}</span> });
+            if d.view == View::Chart {
+                let unit = rows.iter().find_map(|r| r.series.as_ref()).map_or(Unit::Pct, |s| s.1);
+                let mut l: Vec<Line> = rows.iter().filter_map(|r| r.series.as_ref().filter(|s| s.1 == unit).map(|s| Line { series: s.0.clone(), name: r.name.clone(), live: live(r) })).collect();
+                let all = l.len();
+                l.truncate(12);
+                let more = (all > 12).then(|| {
+                    let s = if lang() == "en" { format!("The first 12 of {all}. Choose the rows in this data's settings.") } else { format!("Les 12 premières sur {all}. Les lignes se choisissent dans la config de cette donnée.") };
+                    view! { <span class="muted small">{s}</span> }
+                });
+                return view! { {curve(a, d, name, String::new(), l, (unit != Unit::Pct).then_some(unit))}{mute}{more} }.into_any();
+            }
             let l = rows.iter().filter_map(|r| {
                 let (s, u) = r.series.clone()?;
                 Some(view! { <div>{curve(a, d, r.name.clone(), live(r), vec![Line { series: s, name: String::new(), live: String::new() }], (u != Unit::Pct).then_some(u))}</div> })
             });
-            view! { <div class="waves">{l.collect_view()}</div> }.into_any()
+            view! { <div class="waves">{l.collect_view()}</div>{mute} }.into_any()
         }
         View::Sum => {
             let ko: Vec<String> = rows.iter().filter(|r| r.tone == 2).map(|r| if r.word.is_empty() { r.name.clone() } else { format!("{} : {}", r.name, r.word.to_lowercase()) }).collect();
@@ -1881,7 +1916,7 @@ pub fn whole(have: &[Block], src: &str, l: &[Fact]) -> Vec<Block> {
 }
 
 pub fn kits(s: Sort) -> Vec<Kit> {
-    use View::{Bar, Bars, Cards, Chart, List, Num, Rich, Ring, Sum, Text};
+    use View::{Bar, Bars, Cards, Chart, List, Num, Rich, Ring, Sum, Text, Waves};
     let system = t("Processeur, mémoire, disque", "CPU, memory, disk");
     match s {
         Sort::Proxmox => vec![
@@ -2179,14 +2214,21 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                     &[("delay", Chart, 0, 0, 8, 6), ("gw", Bars, 0, 6, 8, 8)],
                 )
             },
+            kit(
+                t("Délai de chaque passerelle", "Delay of each gateway"),
+                t("Toutes dans un graphique", "All in one chart"),
+                6,
+                3,
+                &[("gw", Chart, 0, 0, 12, 8)],
+            ),
             Kit {
                 whole: true,
                 ..kit(
-                    t("Délai de chaque passerelle", "Delay of each gateway"),
-                    t("Un graphique par passerelle", "One chart per gateway"),
+                    t("Passerelles, une par une", "Gateways, one by one"),
+                    t("Un petit graphique par passerelle", "One small chart per gateway"),
                     12,
                     3,
-                    &[("gw", Chart, 0, 0, 24, 6)],
+                    &[("gw", Waves, 0, 0, 24, 6)],
                 )
             },
             Kit {
@@ -2252,17 +2294,11 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                 )
             },
             kit(t("Cœurs du processeur", "CPU cores"), t("Un par un", "One by one"), 4, 1, &[("cores", Bars, 0, 0, 8, 8)]),
-            kit(
-                t("Graphique de chaque cœur", "Chart of each core"),
-                t("Un petit graphique par cœur", "One small chart per core"),
-                6,
-                0,
-                &[("cores", Chart, 0, 0, 12, 8)],
-            ),
+            kit(t("Graphique de chaque cœur", "Chart of each core"), t("Tous dans un graphique", "All in one chart"), 6, 0, &[("cores", Chart, 0, 0, 12, 8)]),
             kit(t("Conteneurs", "Containers"), t("L'état de chacun", "The state of each"), 4, 2, &[("boxes", List, 0, 0, 8, 6)]),
             kit(
                 t("Graphique de chaque docker", "Chart of each container"),
-                t("Le processeur de chacun", "The CPU of each"),
+                t("Le processeur de chacun, ensemble", "The CPU of each, together"),
                 6,
                 0,
                 &[("boxes", Chart, 0, 0, 12, 8)],
@@ -2349,7 +2385,7 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                     &[("sites", List, 0, 0, 12, 5)],
                 )
             },
-            kit(t("Réponse des sites", "Site answer times"), t("Un graphique par site", "One chart per site"), 6, 0, &[("sites", Chart, 0, 0, 12, 6)]),
+            kit(t("Réponse des sites", "Site answer times"), t("Tous dans un graphique", "All in one chart"), 6, 0, &[("sites", Chart, 0, 0, 12, 6)]),
             Kit {
                 cols: &[("apps", &[])],
                 ..kit(

@@ -795,6 +795,7 @@ fn css(v: View) -> &'static str {
         View::Rich => "rich",
         View::Cards => "cards",
         View::Bars => "bars",
+        View::Waves => "chart",
         View::Sum => "sum",
     }
 }
@@ -1130,7 +1131,7 @@ fn tune_data(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, id: u32) -> i
                 })><svg viewBox="0 0 24 18" aria-hidden="true"><path d=p /></svg>{n}</button> } }).collect_view()}
             </div>
             {s.note.then(|| view! { <textarea class="plain" maxlength="1000" aria-label=t("Texte", "Text") placeholder=t("Ton texte", "Your text") prop:value=move || d.with(|d| d.as_ref().map(|d| d.text.clone()).unwrap_or_default()) on:change:target=move |ev| { let v = ev.target().value().replace('\r', ""); e.patch_data(id, |d| d.text = v) }></textarea> })}
-            {move || (view.get() == Some(View::Chart)).then(|| view! { <div class="seg" role="group" aria-label=t("Période", "Period")>{HOURS.iter().map(|h| { let h = *h; view! { <button type="button" aria-label=hours_name(h) aria-pressed=move || d.with(|d| d.as_ref().is_some_and(|d| d.hours == h)).to_string() on:click=move |_| e.patch_data(id, |d| d.hours = h)>{short(h)}</button> } }).collect_view()}</div> })}
+            {move || matches!(view.get(), Some(View::Chart | View::Waves)).then(|| view! { <div class="seg" role="group" aria-label=t("Période", "Period")>{HOURS.iter().map(|h| { let h = *h; view! { <button type="button" aria-label=hours_name(h) aria-pressed=move || d.with(|d| d.as_ref().is_some_and(|d| d.hours == h)).to_string() on:click=move |_| e.patch_data(id, |d| d.hours = h)>{short(h)}</button> } }).collect_view()}</div> })}
             {
                 let (cols, def, rows) = (s.cols.clone(), s.def, s.rows.clone());
                 let keys = StoredValue::new(cols.clone());
@@ -1149,7 +1150,7 @@ fn tune_data(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, id: u32) -> i
                 }.into_any())).collect_view()
             }
         })}
-        {move || (d.with(|d| d.as_ref().is_some_and(|d| pictures(&d.key))) && !matches!(view.get(), Some(View::Chart | View::Sum))).then(|| choices(t("Images devant les noms", "Pictures before the names"), vec![t("Montrées", "Shown"), t("Cachées", "Hidden")], move || usize::from(d.with(|d| d.as_ref().is_some_and(|d| d.bare))), move |i| e.patch_data(id, |d| d.bare = i == 1)))}
+        {move || (d.with(|d| d.as_ref().is_some_and(|d| pictures(&d.key))) && !matches!(view.get(), Some(View::Chart | View::Waves | View::Sum))).then(|| choices(t("Images devant les noms", "Pictures before the names"), vec![t("Montrées", "Shown"), t("Cachées", "Hidden")], move || usize::from(d.with(|d| d.as_ref().is_some_and(|d| d.bare))), move |i| e.patch_data(id, |d| d.bare = i == 1)))}
         {choices(t("Autour de cette donnée", "Around this data"), vec![t("Comme le bloc", "Like the block"), t("Rien", "Nothing"), t("Contour", "Outline"), t("Ligne dessous", "Line below"), t("Ligne à droite", "Line on the right")], move || d.with(|d| [0, 2, 3, 4, 1][usize::from(d.as_ref().map_or(0, |d| d.edge).min(4))]), move |i| e.patch_data(id, |d| d.edge = [0, 4, 1, 2, 3][i]))}
         <div class="row">
             <button type="button" class="chip" on:click=move |_| {

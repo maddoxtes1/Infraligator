@@ -154,6 +154,8 @@ pub enum View {
     Rich,
     Cards,
     Bars,
+    /// Une liste : un petit graphique par ligne. `Chart` les met toutes ensemble.
+    Waves,
     Sum,
 }
 
@@ -163,7 +165,7 @@ impl View {
         match self {
             Self::Bar => (6, 2),
             Self::Ring => (5, 4),
-            Self::Chart => (8, 6),
+            Self::Chart | Self::Waves => (8, 6),
             Self::Num | Self::Tag => (4, 2),
             Self::Text => (6, 1),
             Self::List | Self::Bars => (8, 5),

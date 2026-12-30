@@ -8,13 +8,15 @@
         "Accueil : la charge de chaque cœur du processeur, en barres ou avec un petit graphique par cœur, pour chaque machine qui a un agent.",
         "Accueil : chaque docker peut avoir ses propres données dans un bloc : processeur, mémoire, réseau, lecture et écriture, place prise, ports, état.",
         "Un graphique peut montrer jusqu'à 12 dockers ensemble, et une liste de dockers peut devenir un graphique par docker.",
-        "Graphiques : une couleur différente pour chacune des 12 lignes possibles."
+        "Graphiques : une couleur différente pour chacune des 12 lignes possibles.",
+        "Dans un graphique, toutes les passerelles, tous les sites, disques ou dockers ensemble, une couleur chacun. « Petits graphs » les montre séparés. Les petits délais s'affichent en entier : 0.35 ms, et non 0 ms."
       ],
       "en": [
         "Home page: the load of each CPU core, as bars or with a small chart per core, for every machine with an agent.",
         "Home page: each container can have its own data in a block: CPU, memory, network, read and write, space used, ports, state.",
         "A chart can show up to 12 containers together, and a list of containers can become one chart per container.",
-        "Charts: a different color for each of the 12 possible lines."
+        "Charts: a different color for each of the 12 possible lines.",
+        "In a chart, all gateways, sites, disks or containers together, one colour each. \"Small charts\" shows them apart. Small delays show in full: 0.35 ms, not 0 ms."
       ]
     },
     {

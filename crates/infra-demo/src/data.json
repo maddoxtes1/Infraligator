@@ -103,6 +103,28 @@
         "up": true,
         "jitter": 1.2,
         "monitor": "198.51.100.9"
+       },
+       {
+        "address": "198.51.100.13",
+        "delay": 0.35,
+        "label": "Online",
+        "loss": 0,
+        "name": "VPN_B",
+        "status": "none",
+        "up": true,
+        "jitter": 0.08,
+        "monitor": "198.51.100.13"
+       },
+       {
+        "address": "~",
+        "delay": null,
+        "label": "Online",
+        "loss": null,
+        "name": "LAB_GW",
+        "status": "none",
+        "up": true,
+        "jitter": null,
+        "monitor": "~"
        }
       ],
       "node": {
