@@ -126,9 +126,19 @@ struct Got {
 }
 
 async fn fetch(app: &App, s: &Source, from: &str) -> Result<Got, BoxError> {
-    let data = s.read(from, LIST, 1 << 20).await?;
-    let sig = String::from_utf8(s.read(from, &format!("{LIST}.minisig"), 4096).await?)?;
-    let list = List::open(release::KEY, &data, &sig)?;
+    let read = async || -> Result<_, BoxError> {
+        let data = s.read(from, LIST, 1 << 20).await?;
+        let sig = String::from_utf8(s.read(from, &format!("{LIST}.minisig"), 4096).await?)?;
+        Ok((List::open(release::KEY, &data, &sig), data, sig))
+    };
+    let mut got = read().await?;
+    // La liste et sa signature sont deux fichiers : on est peut-être tombé
+    // pendant leur remplacement. Une seconde chance, pas plus.
+    if got.0.is_err() && matches!(s, Source::Url(_)) {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        got = read().await?;
+    }
+    let (list, data, sig) = (got.0?, got.1, got.2);
     // Une version en test servie à la place d'une vérifiée.
     if !allowed(app, &list) {
         return Err("test_release".into());

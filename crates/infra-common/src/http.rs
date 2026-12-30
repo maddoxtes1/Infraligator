@@ -332,7 +332,9 @@ pub async fn dial_upgrade(
 }
 
 /// Ouvre un tuyau vers un agent, en mTLS.
-pub async fn open_pipe(url: &str, trust: &Trust, headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
+pub async fn open_pipe(url: &str, trust: &Trust, mut headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
+    // Sans ce nom, le serveur d'en face ne donne jamais la connexion.
+    headers.push(("upgrade", "infra-shell".into()));
     let go = async {
         let (io, authority, path) = dial(url, trust).await?;
         dial_upgrade(io, &authority, &path, Method::GET, headers, String::new()).await

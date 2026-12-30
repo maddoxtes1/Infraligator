@@ -76,7 +76,7 @@ $ig = function ($fr, $en) use ($ig_fr) { echo htmlspecialchars($ig_fr ? $fr : $e
   };
   document.querySelectorAll('#ig [data-do]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.do === 'actions-on' && !confirm(t('Le dashboard pourra agir sur les conteneurs et la parité, et mettre l’agent à jour. Chaque action demandera ta signature.', 'The dashboard will be able to act on containers and parity, and update the agent. Each action will need your signature.'))) return;
-    if (b.dataset.do === 'terminal-on' && !confirm(t('Un terminal donne tous les droits sur ce serveur. Chaque ouverture demandera ta clé, puis le mot de passe root d’Unraid. Si quelqu’un contrôlait le dashboard pendant que tu t’en sers, il pourrait voir et taper avec toi. Continuer ?', 'A terminal gives full rights on this server. Each opening will ask for your key, then the Unraid root password. If someone controlled the dashboard while you use it, they could see and type along with you. Continue?'))) return;
+    if (b.dataset.do === 'terminal-on' && !confirm(t('Un terminal donne tous les droits sur ce serveur. Chaque ouverture demandera ta clé, puis le mot de passe root d’Unraid. Si quelqu’un contrôlait le dashboard pendant que tu t’en sers, il pourrait taper avec toi, et lire le mot de passe root que tu écris. Ce mot de passe ouvre aussi la page d’Unraid. Continuer ?', 'A terminal gives full rights on this server. Each opening will ask for your key, then the Unraid root password. If someone controlled the dashboard while you use it, they could type along with you, and read the root password you enter. That password also opens the Unraid page. Continue?'))) return;
     run(b.dataset.do);
   }));
   el('join').addEventListener('click', () => {
