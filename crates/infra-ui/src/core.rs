@@ -539,6 +539,13 @@ impl App {
         infra_proto::version::name(v, known.as_deref())
     }
 
+    /// Vérifiée (`true`), en test (`false`), ou `None` : version d'avant les
+    /// builds, ou aucune liste lue.
+    pub fn known(&self, v: &str) -> Option<bool> {
+        infra_proto::version::split(v)?;
+        self.view.with(|x| x["verified"].as_array().map(|l| l.iter().any(|x| x == v)))
+    }
+
     pub fn policy(&self, id: &str) -> Policy {
         self.view.with_untracked(|v| {
             v["machines"]

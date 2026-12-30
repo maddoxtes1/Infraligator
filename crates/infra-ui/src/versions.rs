@@ -301,7 +301,7 @@ pub fn page() -> impl IntoView {
         {tabs("/versions")}
         <div class="card"><h2>"Dashboard"</h2>
             {move || { let (cur, last, can, docker) = dash.get(); let new = older(&cur, &last); let to = last.clone(); view! {
-                <div class="row between"><div class="row"><b class="num">{a.release(&cur)}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {}", t("Nouvelle version :", "New version:"), a.release(&last))) } else if bad(&cur) { badge("critical", t("Version retirée", "Withdrawn version")) } else { fine() }}{move || v.with(|r| r["testing"] == true).then(|| badge("warning", t("Version en test", "Test version")))}</div>
+                <div class="row between"><div class="row"><b class="num">{a.release(&cur)}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {}", t("Nouvelle version :", "New version:"), a.release(&last))) } else if bad(&cur) { badge("critical", t("Version retirée", "Withdrawn version")) } else { fine() }}{tested(a, if new { &last } else { &cur })}</div>
                 {(new && can).then(|| view! { <span class:busy=move || busy.get()>{move || busy.get().then(|| view! { <span class="small muted" role="status">{t("En cours, garde cette page ouverte. ", "In progress, keep this page open. ")}</span> })}{button(t("Mettre à jour le dashboard", "Update the dashboard"), "primary", move || { let to = to.clone(); async move { if busy.get_untracked() { return Ok(()); } renew(a, to, busy).await } })}</span> })}</div>
                 {(bad(&cur) || list.with(|l| l.iter().any(|x| bad(&x.now)))).then(|| view! { <p class="note bad" role="alert">{t("Une faille a été trouvée dans une version que tu utilises, et elle a été retirée. Installe la version suivante dès qu'elle est proposée ici.", "A vulnerability was found in a version you use, and it was withdrawn. Install the next version as soon as it is offered here.")}</p> })}
                 {(new && can).then(|| view! { <p class="small muted">{t("Il s'arrête environ 10 secondes. Tes machines continuent. S'il ne redémarre pas, l'ancienne version et tes données reviennent toutes seules.", "It stops for about 10 seconds. Your machines keep running. If it does not start again, the old version and your data come back by themselves.")}</p> })}
@@ -335,5 +335,14 @@ pub fn page() -> impl IntoView {
             }}
             <p class="small muted">{t("Tu as trouvé une faille ? N'en parle pas en public : la page GitHub du projet, Security, « Report a vulnerability ». Tu choisis le nom affiché ici, ou aucun.", "Found a vulnerability? Do not post it publicly: on the project's GitHub page, Security, \"Report a vulnerability\". You choose the name shown here, or none.")}</p>
         </div>
+    }
+}
+
+/// En test, ou vérifiée ? Rien tant qu'aucune liste signée ne l'a dit.
+fn tested(a: App, v: &str) -> AnyView {
+    match a.known(v) {
+        Some(true) => badge("good", t("Vérifiée", "Verified")).into_any(),
+        Some(false) => badge("warning", t("En test", "In testing")).into_any(),
+        None => ().into_any(),
     }
 }

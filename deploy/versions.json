@@ -2,9 +2,10 @@
   "v": 1,
   "releases": [
     {
-      "version": "0.10.1102",
+      "version": "0.10.1103",
       "date": "2026-12-30",
       "fr": [
+        "Page Versions : chaque version dit si elle est « En test » ou « Vérifiée ». Le nom garde « beta » jusqu'à la 1.0.0.",
         "Page Versions : « Impossible à vérifier » au lieu de « À jour » quand la liste des versions est refusée ou illisible, et d'où elle vient.",
         "Page Mises à jour : la vérification automatique de chaque jour est écrite, avec sa date. Une machine qui ne peut pas vérifier ses paquets n'est plus dite « À jour ».",
         "Terminal : les boutons de la fenêtre restent sur une seule ligne quand la connexion est fermée.",
@@ -24,12 +25,13 @@
         "Unraid : plus de fausse alerte « journal d'audit modifié » après un redémarrage.",
         "Première version publiée sur la page GitHub du projet. Le dashboard y trouve maintenant les nouvelles versions tout seul, et n'accepte que celles signées par la clé du projet.",
         "Page Versions : un choix pour recevoir aussi les versions en test. Sans lui, un dashboard ne voit que les versions vérifiées, même si la page GitHub était piratée.",
-        "Une version en test s'appelle « beta-0.10.11.build-01 », puis « build-02 » après une correction. Une fois vérifiée, c'est « 0.10.11 », avec exactement les mêmes fichiers.",
+        "Une version en test s'appelle « beta-0.10.11.build-01 », puis « build-02 » après une correction. Une fois vérifiée, c'est « beta-0.10.11 », avec exactement les mêmes fichiers.",
         "Si une faille est trouvée dans une version, elle est retirée : elle n'est plus proposée, et les dashboards qui l'ont donnent une alerte.",
         "Rien ne s'installe tout seul : c'est toujours toi qui cliques et qui signes.",
         "Les licences de tous les composants sont jointes à chaque version."
       ],
       "en": [
+        "Versions page: each version says whether it is \"In testing\" or \"Verified\". The name keeps \"beta\" until 1.0.0.",
         "Versions page: \"Cannot be checked\" instead of \"Up to date\" when the version list is refused or unreadable, and where it comes from.",
         "Updates page: the automatic daily check is stated, with its date. A machine that cannot check its packages is no longer called \"Up to date\".",
         "Terminal: the window buttons stay on a single line when the connection is closed.",
@@ -49,7 +51,7 @@
         "Unraid: no more false \"audit log altered\" alert after a reboot.",
         "First version published on the project's GitHub page. The dashboard now finds new versions there by itself, and accepts only those signed with the project's key.",
         "Versions page: a choice to also receive test versions. Without it, a dashboard only sees verified versions, even if the GitHub page were hacked.",
-        "A test version is called \"beta-0.10.11.build-01\", then \"build-02\" after a fix. Once verified it is \"0.10.11\", with exactly the same files.",
+        "A test version is called \"beta-0.10.11.build-01\", then \"build-02\" after a fix. Once verified it is \"beta-0.10.11\", with exactly the same files.",
         "If a vulnerability is found in a version, it is withdrawn: it is no longer offered, and dashboards that have it raise an alert.",
         "Nothing installs by itself: you still click and sign.",
         "The licences of all components come with every version."

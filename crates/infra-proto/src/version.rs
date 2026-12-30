@@ -3,8 +3,9 @@
 //! Le nom d'une version. À l'intérieur, trois nombres : le dernier vaut
 //! `100 × numéro + build`, donc l'ordre reste celui des nombres et les vieux
 //! agents savent le lire. `0.10.1202` se montre « beta-0.10.12.build-02 » tant
-//! qu'elle est en test, puis « 0.10.12 » une fois vérifiée, sans que les fichiers
-//! changent : c'est la liste signée qui le dit, pas le programme.
+//! qu'elle est en test, puis « beta-0.10.12 » une fois vérifiée, sans que les
+//! fichiers changent : c'est la liste signée qui le dit, pas le programme.
+//! « beta » reste dans tous les noms jusqu'à la 1.0.0, puis seulement en test.
 
 /// `0.10.1202` → (« 0.10.12 », 2). `None` : version d'avant les builds.
 pub fn split(v: &str) -> Option<(String, u64)> {
@@ -37,11 +38,12 @@ pub fn twice<'a>(l: impl Iterator<Item = &'a str>) -> bool {
 /// Ce que l'on montre. `verified` : les versions vérifiées connues, ou `None`
 /// si aucune liste n'a encore été lue.
 pub fn name<S: AsRef<str>>(v: &str, verified: Option<&[S]>) -> String {
+    let beta = if v.starts_with("0.") { "beta-" } else { "" };
     match (split(v), verified) {
         (None, _) => v.to_owned(),
-        (Some((n, _)), Some(l)) if l.iter().any(|x| x.as_ref() == v) => n,
+        (Some((n, _)), Some(l)) if l.iter().any(|x| x.as_ref() == v) => format!("{beta}{n}"),
         (Some(_), Some(_)) => tag(v),
-        (Some((n, b)), None) => format!("{n}.build-{b:02}"),
+        (Some((n, b)), None) => format!("{beta}{n}.build-{b:02}"),
     }
 }
 
@@ -53,9 +55,11 @@ mod tests {
     fn names() {
         let none: &[&str] = &[];
         assert_eq!(name("0.10.1202", Some(none)), "beta-0.10.12.build-02");
-        assert_eq!(name("0.10.1210", Some(&["0.10.1210"])), "0.10.12");
+        assert_eq!(name("0.10.1210", Some(&["0.10.1210"])), "beta-0.10.12");
+        assert_eq!((name("1.0.3", Some(&["1.0.3"])), name("1.0.3", Some(none))), ("1.0.0".into(), "beta-1.0.0.build-03".into()));
+        assert_eq!((name::<&str>("1.0.3", None), name("0.11.105", Some(&["0.11.105"]))), ("1.0.0.build-03".into(), "beta-0.11.1".into()));
         assert_eq!(name("0.10.1202", Some(&["0.10.1210"])), "beta-0.10.12.build-02");
-        assert_eq!(name::<&str>("0.10.1202", None), "0.10.12.build-02");
+        assert_eq!(name::<&str>("0.10.1202", None), "beta-0.10.12.build-02");
         assert_eq!(
             (tag("0.11.1"), tag("0.11.110"), tag("1.0.12")),
             ("beta-0.11.0.build-01".into(), "beta-0.11.1.build-10".into(), "beta-1.0.0.build-12".into())

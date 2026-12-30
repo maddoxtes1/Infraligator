@@ -84,7 +84,13 @@ fn go() -> Res<()> {
         Some("verified") => {
             let dir = Path::new(pos.get(1).ok_or("dossier manquant")?);
             let v = read_release(dir)?.1;
-            again(&key, dir, &split(&v).map_or(v, |x| x.0), "essayée, elle sera proposée à TOUS les dashboards, sans changer un fichier.", make_verified)
+            again(
+                &key,
+                dir,
+                &name(&v, Some(std::slice::from_ref(&v))),
+                "essayée, elle sera proposée à TOUS les dashboards, sans changer un fichier.",
+                make_verified,
+            )
         }
         Some("withdraw") => {
             let (dir, v) = (Path::new(pos.get(1).ok_or("dossier manquant")?), pos.get(2).ok_or("version manquante")?);
@@ -344,7 +350,7 @@ fn release(p: &Path, dir: &Path) -> Res<()> {
     for x in l["releases"][0]["fr"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         eprintln!("  - {}", safe(x));
     }
-    let before: Vec<String> = versions(&l).into_iter().skip(1).filter_map(|v| split(&v)).map(|x| x.0).collect();
+    let before: Vec<String> = versions(&l).into_iter().skip(1).filter(|v| split(v).is_some()).map(|v| name(&v, Some(std::slice::from_ref(&v)))).collect();
     if !before.is_empty() {
         eprintln!("\nCette liste dit aussi que ces versions sont vérifiées : {}", before.join(", "));
     }
@@ -389,7 +395,7 @@ fn number(v: &str) -> Vec<u64> {
     v.split('.').filter_map(|x| x.parse().ok()).collect()
 }
 
-/// `v` comme il est montré : « 0.10.12 », ou « beta-0.10.12.build-02 ». Un build
+/// `v` comme il est montré : « beta-0.10.12 », ou « beta-0.10.12.build-02 ». Un build
 /// remplacé n'est plus dans la liste : son nom complet suffit.
 fn withdraw(l: &mut Value, v: &str) -> Res<()> {
     let all = versions(l);

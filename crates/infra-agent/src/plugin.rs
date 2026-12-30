@@ -23,7 +23,7 @@ const STOPPED: &str = "/boot/config/infra-agent/stopped";
 const JOIN_LOG: &str = "/var/log/infra-agent/join.log";
 const HERE: &str = env!("CARGO_PKG_VERSION");
 
-/// « 0.10.12.build-02 » : seul le dashboard sait si elle est vérifiée.
+/// « beta-0.10.12.build-02 » : seul le dashboard sait si elle est vérifiée.
 fn known() -> String {
     name::<&str>(HERE, None)
 }
