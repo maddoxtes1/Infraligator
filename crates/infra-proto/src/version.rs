@@ -19,6 +19,21 @@ pub fn tag(v: &str) -> String {
     split(v).map_or_else(|| format!("v{v}"), |(n, b)| format!("beta-{n}.build-{b:02}"))
 }
 
+/// L'inverse de `tag`, pour une version en test seulement.
+pub fn from_tag(t: &str) -> Option<String> {
+    let (n, b) = t.strip_prefix("beta-")?.split_once(".build-")?;
+    let (head, patch) = n.rsplit_once('.')?;
+    let v = format!("{head}.{}", patch.parse::<u64>().ok()?.checked_mul(100)?.checked_add(b.parse().ok()?)?);
+    (tag(&v) == t).then_some(v)
+}
+
+/// Deux builds du même numéro dans une liste (de la plus récente à la plus
+/// ancienne) ? L'ancien passerait pour vérifié, alors qu'il a été remplacé.
+pub fn twice<'a>(l: impl Iterator<Item = &'a str>) -> bool {
+    let n: Vec<_> = l.filter_map(split).map(|x| x.0).collect();
+    n.iter().enumerate().any(|(i, x)| n[..i].contains(x))
+}
+
 /// Ce que l'on montre. `verified` : les versions vérifiées connues, ou `None`
 /// si aucune liste n'a encore été lue.
 pub fn name<S: AsRef<str>>(v: &str, verified: Option<&[S]>) -> String {
@@ -50,5 +65,20 @@ mod tests {
             assert_eq!((name(v, Some(none)), split(v)), (v.to_owned(), None));
         }
         assert_eq!(tag("0.10.10"), "v0.10.10");
+        assert_eq!(from_tag("beta-0.10.12.build-02").as_deref(), Some("0.10.1202"));
+        for bad in [
+            "0.10.12",
+            "beta-0.10.12",
+            "beta-0.10.12.build-2",
+            "beta-0.10.12.build-00",
+            "beta-0.10.12.build-102",
+            "beta-0.10.99999999999999999999.build-01",
+            "v0.10.9",
+            "",
+        ] {
+            assert_eq!(from_tag(bad), None, "{bad}");
+        }
+        assert!(twice(["0.10.1202", "0.10.1201", "0.10.9"].into_iter()));
+        assert!(!twice(["0.10.1202", "0.10.1101", "0.10.10", "0.10.9"].into_iter()));
     }
 }

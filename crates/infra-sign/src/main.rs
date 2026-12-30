@@ -9,7 +9,7 @@ use infra_proto::action::{ACTIONS, Action, Level, MAX_LIFETIME, required_level, 
 use infra_proto::envelope::{DirectSig, Envelope, Proof};
 use infra_proto::show::{describe, safe};
 use infra_proto::signers::Policy;
-use infra_proto::version::{name, split, tag};
+use infra_proto::version::{from_tag, name, split, tag, twice};
 use infra_proto::{PROTOCOL_VERSION, b64, unb64};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -304,9 +304,16 @@ fn sign_release(dir: &Path, k: &Ed25519KeyPair) -> Res<()> {
     Ok(())
 }
 
+fn versions(l: &Value) -> Vec<String> {
+    l["releases"].as_array().into_iter().flatten().filter_map(|r| Some(r["version"].as_str()?.to_owned())).collect()
+}
+
 fn read_release(dir: &Path) -> Res<(Value, String, Vec<String>)> {
     let l: Value = serde_json::from_slice(&std::fs::read(dir.join("versions.json")).map_err(|e| format!("versions.json : {e}"))?)?;
     let v = l["releases"][0]["version"].as_str().filter(|v| v.bytes().all(|c| c.is_ascii_digit() || c == b'.')).ok_or("version illisible")?.to_owned();
+    if twice(versions(&l).iter().map(String::as_str)) {
+        return Err("deux builds du même numéro dans la liste : l'ancien passerait pour vérifié. Rien n'est signé".into());
+    }
     let mut names = Vec::new();
     for (n, f) in l["files"].as_object().ok_or("liste de fichiers absente")? {
         if n.contains(['/', '\\']) || n.starts_with('.') {
@@ -336,6 +343,10 @@ fn release(p: &Path, dir: &Path) -> Res<()> {
     eprintln!("\nCe qui a changé :");
     for x in l["releases"][0]["fr"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         eprintln!("  - {}", safe(x));
+    }
+    let before: Vec<String> = versions(&l).into_iter().skip(1).filter_map(|v| split(&v)).map(|x| x.0).collect();
+    if !before.is_empty() {
+        eprintln!("\nCette liste dit aussi que ces versions sont vérifiées : {}", before.join(", "));
     }
     let who = if test { "EN TEST : seuls les dashboards qui le demandent la verront." } else { "Tous les dashboards accepteront ces fichiers." };
     eprint!("\n{who} Écris « {shown} » pour confirmer : ");
@@ -374,14 +385,21 @@ fn make_verified(l: &mut Value) -> Res<()> {
     if was == Some(json!("test")) { Ok(()) } else { Err("cette version n'est pas en test : rien à faire".into()) }
 }
 
-/// `v` comme il est montré : « 0.10.12 », ou « beta-0.10.12.build-02 ».
+fn number(v: &str) -> Vec<u64> {
+    v.split('.').filter_map(|x| x.parse().ok()).collect()
+}
+
+/// `v` comme il est montré : « 0.10.12 », ou « beta-0.10.12.build-02 ». Un build
+/// remplacé n'est plus dans la liste : son nom complet suffit.
 fn withdraw(l: &mut Value, v: &str) -> Res<()> {
-    let all: Vec<String> = l["releases"].as_array().into_iter().flatten().filter_map(|r| Some(r["version"].as_str()?.to_owned())).collect();
+    let all = versions(l);
     let is = |x: &&String| name(x, Some(std::slice::from_ref(*x))) == v || tag(x) == v;
-    let v = all.iter().find(is).ok_or_else(|| format!("la version {} n'est pas dans cette liste", safe(v)))?;
+    let v0 = all.iter().find(is).cloned();
+    let gone = || from_tag(v).filter(|x| all.first().is_some_and(|a| number(x) < number(a)));
+    let v = v0.or_else(gone).ok_or_else(|| format!("la version {} n'est pas dans cette liste", safe(v)))?;
     let l = l.as_object_mut().ok_or("liste illisible")?.entry("withdrawn").or_insert(json!([])).as_array_mut().ok_or("liste illisible")?;
     if !l.iter().any(|x| x == v.as_str()) {
-        l.push(v.as_str().into());
+        l.push(v.into());
     }
     Ok(())
 }
@@ -474,6 +492,20 @@ mod tests {
         sign_again(&d, &k, |l| withdraw(l, "9.8.7")).unwrap();
         sign_again(&d, &k, |l| withdraw(l, "9.8.7")).unwrap();
         assert_eq!(list().withdrawn, ["9.8.701"]);
+        // Un build remplacé, absent de la liste. Pas un build à venir.
+        for bad in ["beta-9.8.7.build-02", "beta-9.9.0.build-01", "9.8.6"] {
+            assert!(sign_again(&d, &k, |l| withdraw(l, bad)).is_err(), "{bad}");
+        }
+        sign_again(&d, &k, |l| withdraw(l, "beta-9.8.6.build-03")).unwrap();
+        assert_eq!(list().withdrawn, ["9.8.701", "9.8.603"]);
+        // Deux builds du même numéro : ni signés, ni lus.
+        let mut two: Value = serde_json::from_str(&text).unwrap();
+        two["releases"].as_array_mut().unwrap().insert(0, json!({"version": "9.8.702", "date": "2026-01-02"}));
+        std::fs::write(d.join("versions.json"), two.to_string()).unwrap();
+        assert!(sign_release(&d, &k).unwrap_err().to_string().contains("deux builds"));
+        let s = minisign_sign(&k, two.to_string().as_bytes(), "infraligator-versions 9.8.702");
+        assert_eq!(List::open(Some(&pk), two.to_string().as_bytes(), &s).unwrap_err(), "bad_release_list");
+        std::fs::write(d.join("versions.json"), &text).unwrap();
         // Un fichier changé après coup : rien n'est signé.
         std::fs::write(d.join("agent.sh"), b"autre").unwrap();
         assert!(sign_release(&d, &k).is_err());

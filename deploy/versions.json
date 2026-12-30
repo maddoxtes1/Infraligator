@@ -10,21 +10,7 @@
         "Terminal : les boutons de la fenêtre restent sur une seule ligne quand la connexion est fermée.",
         "Sécurité : le terminal n'est plus proposé pour un docker qui voit tous les appareils USB, ni sur Unraid pour un docker qui en voit un seul.",
         "Sécurité : si l'installation de SSH s'arrête à moitié, le serveur SSH est arrêté au lieu de rester avec ses réglages d'origine.",
-        "Sécurité : un secret de notification ou d'intégration que plus rien n'utilise est effacé au démarrage."
-      ],
-      "en": [
-        "Versions page: \"Cannot be checked\" instead of \"Up to date\" when the version list is refused or unreadable, and where it comes from.",
-        "Updates page: the automatic daily check is stated, with its date. A machine that cannot check its packages is no longer called \"Up to date\".",
-        "Terminal: the window buttons stay on a single line when the connection is closed.",
-        "Security: the terminal is no longer offered for a container that sees every USB device, nor on Unraid for a container that sees a single one.",
-        "Security: if the SSH installation stops halfway, the SSH server is stopped instead of keeping its default settings.",
-        "Security: a notification or integration secret that nothing uses any more is erased at startup."
-      ]
-    },
-    {
-      "version": "0.10.1101",
-      "date": "2026-12-30",
-      "fr": [
+        "Sécurité : un secret de notification ou d'intégration que plus rien n'utilise est effacé au démarrage.",
         "Docker sur Unraid : clique dans « Dossier sur Unraid » pour parcourir tes dossiers, ou écris un nouveau nom et il est créé. Un chemin qui serait perdu au redémarrage est refusé.",
         "Graphiques d'une liste : processeur, mémoire et réseau de chaque docker, chacun dans son graphique, à la bonne échelle.",
         "Listes qui défilent : la ligne de titre ne se mélange plus aux autres.",
@@ -44,6 +30,12 @@
         "Les licences de tous les composants sont jointes à chaque version."
       ],
       "en": [
+        "Versions page: \"Cannot be checked\" instead of \"Up to date\" when the version list is refused or unreadable, and where it comes from.",
+        "Updates page: the automatic daily check is stated, with its date. A machine that cannot check its packages is no longer called \"Up to date\".",
+        "Terminal: the window buttons stay on a single line when the connection is closed.",
+        "Security: the terminal is no longer offered for a container that sees every USB device, nor on Unraid for a container that sees a single one.",
+        "Security: if the SSH installation stops halfway, the SSH server is stopped instead of keeping its default settings.",
+        "Security: a notification or integration secret that nothing uses any more is erased at startup.",
         "Container on Unraid: click \"Folder on Unraid\" to browse your folders, or type a new name and it is created. A path that would be lost on reboot is refused.",
         "Charts of a list: CPU, memory and network of every container, each in its own chart, at the right scale.",
         "Scrolling lists: the header row no longer mixes with the others.",

@@ -92,6 +92,8 @@ impl List {
             && !l.releases.is_empty()
             && l.releases.iter().all(|r| version(&r.version).is_some())
             && l.releases.windows(2).all(|w| newer(&w[0].version, &w[1].version))
+            // Un seul build par numéro : les autres n'ont jamais été vérifiés.
+            && !infra_proto::version::twice(l.releases.iter().map(|r| r.version.as_str()))
             && l.withdrawn.iter().all(|v| version(v).is_some())
             && l.files.iter().all(|(n, f)| plain(n) && f.size <= MAX as u64 && f.sha256.len() == 64 && f.sha256.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
             // Une vieille signature d'un autre fichier ne peut pas servir ici.
