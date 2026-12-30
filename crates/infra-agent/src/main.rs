@@ -169,7 +169,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
         }
         ("update", from) if !from.is_empty() => {
             root()?;
-            println!("Version {} installée.", privileged::local_update(&Config::load(&path)?, from).await?);
+            println!("Version {} installée.", infra_proto::version::name::<&str>(&privileged::local_update(&Config::load(&path)?, from).await?, None));
             Ok(())
         }
         ("sshd-setup", user) => {

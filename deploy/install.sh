@@ -112,7 +112,7 @@ if [ -n "$update" ]; then
   sleep 3; systemctl is-active -q infra-dash
   trap - EXIT
   as rm -rf "$data/update/db"; rm -rf "$prev"
-  echo "Dashboard $want en marche."
+  echo "Dashboard $(infra-dash version name) en marche."
   exit 0
 fi
 

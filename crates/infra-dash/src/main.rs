@@ -148,6 +148,11 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             println!("Version {} installée.", releases::self_update(std::path::Path::new("/var/lib/infra-dash"))?);
             Ok(())
         }
+        // Le numéro interne pour les programmes, le nom pour les humains.
+        ("version", "name") => {
+            println!("{}", infra_proto::version::name::<&str>(env!("CARGO_PKG_VERSION"), None));
+            Ok(())
+        }
         ("version", _) => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
