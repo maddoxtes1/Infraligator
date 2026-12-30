@@ -260,6 +260,9 @@ pub fn page() -> impl IntoView {
     });
     // Versions où le projet a trouvé une faille.
     let bad = move |x: &str| v.with(|r| r["withdrawn"].as_array().is_some_and(|l| l.iter().any(|w| w == x)));
+    // Rien de lisible n'a été reçu : « À jour » serait une promesse en l'air.
+    let blind = move || v.with(|r| !r["source"].is_null() && (r["checked"].is_null() || !r["error"].is_null()));
+    let fine = move || if blind() { badge("", t("Impossible à vérifier", "Could not be checked")) } else { badge("good", t("À jour", "Up to date")) };
     let state = move |x: &Line| {
         let s = steps.with(|m| m.get(&x.id).cloned());
         match s {
@@ -271,7 +274,7 @@ pub fn page() -> impl IntoView {
             None if x.now.is_empty() => badge("", t("Version inconnue", "Unknown version")),
             None if bad(&x.now) => badge("critical", t("Version retirée", "Withdrawn version")),
             None if x.to.is_some() => badge("warning", t("Mise à jour disponible", "Update available")),
-            None => badge("good", t("À jour", "Up to date")),
+            None => fine(),
         }
     };
     let source = move || {
@@ -285,6 +288,8 @@ pub fn page() -> impl IntoView {
             }
             match (r["source"].as_str(), r["error"].as_str()) {
                 (None, _) => line(t("Aucune adresse de versions n'est réglée. Les agents livrés avec ce dashboard restent proposés.", "No release address is set. The agents shipped with this dashboard are still offered.")),
+                (_, Some("bad_release_signature")) => view! { <p class="note">{t("La liste des versions n'est pas signée par la clé du projet : elle est ignorée, et rien n'a été installé.", "The version list is not signed with the project's key: it is ignored, and nothing was installed.")}
+                    {(r["source"] == "dir").then(|| t(" Elle vient d'un dossier de ce serveur. Pour lire GitHub à la place, retire la ligne INFRA_DASH_RELEASES de /etc/infra-dash.env, puis relance infra-dash.", " It comes from a folder on this server. To read GitHub instead, remove the INFRA_DASH_RELEASES line from /etc/infra-dash.env, then restart infra-dash."))}</p> }.into_any(),
                 (_, Some(e)) => view! { <p class="note">{explain(e)}</p> }.into_any(),
                 (_, None) if r["checked"].is_null() => line(t("Pas encore vérifié.", "Not checked yet.")),
                 _ => view! { <p class="muted small">{t("Vérifié le ", "Checked ")}{when(&r["checked"])}</p> }.into_any(),
@@ -296,7 +301,7 @@ pub fn page() -> impl IntoView {
         {tabs("/versions")}
         <div class="card"><h2>"Dashboard"</h2>
             {move || { let (cur, last, can, docker) = dash.get(); let new = older(&cur, &last); let to = last.clone(); view! {
-                <div class="row between"><div class="row"><b class="num">{a.release(&cur)}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {}", t("Nouvelle version :", "New version:"), a.release(&last))) } else if bad(&cur) { badge("critical", t("Version retirée", "Withdrawn version")) } else { badge("good", t("À jour", "Up to date")) }}{move || v.with(|r| r["testing"] == true).then(|| badge("warning", t("Version en test", "Test version")))}</div>
+                <div class="row between"><div class="row"><b class="num">{a.release(&cur)}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {}", t("Nouvelle version :", "New version:"), a.release(&last))) } else if bad(&cur) { badge("critical", t("Version retirée", "Withdrawn version")) } else { fine() }}{move || v.with(|r| r["testing"] == true).then(|| badge("warning", t("Version en test", "Test version")))}</div>
                 {(new && can).then(|| view! { <span class:busy=move || busy.get()>{move || busy.get().then(|| view! { <span class="small muted" role="status">{t("En cours, garde cette page ouverte. ", "In progress, keep this page open. ")}</span> })}{button(t("Mettre à jour le dashboard", "Update the dashboard"), "primary", move || { let to = to.clone(); async move { if busy.get_untracked() { return Ok(()); } renew(a, to, busy).await } })}</span> })}</div>
                 {(bad(&cur) || list.with(|l| l.iter().any(|x| bad(&x.now)))).then(|| view! { <p class="note bad" role="alert">{t("Une faille a été trouvée dans une version que tu utilises, et elle a été retirée. Installe la version suivante dès qu'elle est proposée ici.", "A vulnerability was found in a version you use, and it was withdrawn. Install the next version as soon as it is offered here.")}</p> })}
                 {(new && can).then(|| view! { <p class="small muted">{t("Il s'arrête environ 10 secondes. Tes machines continuent. S'il ne redémarre pas, l'ancienne version et tes données reviennent toutes seules.", "It stops for about 10 seconds. Your machines keep running. If it does not start again, the old version and your data come back by themselves.")}</p> })}

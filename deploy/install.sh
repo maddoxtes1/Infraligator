@@ -112,7 +112,7 @@ if [ -n "$update" ]; then
   sleep 3; systemctl is-active -q infra-dash
   trap - EXIT
   as rm -rf "$data/update/db"; rm -rf "$prev"
-  echo "Dashboard $(infra-dash version name) en marche."
+  echo "Dashboard $(/usr/local/bin/infra-dash version name) en marche."
   exit 0
 fi
 
@@ -149,7 +149,7 @@ if [ -n "$name" ]; then
   echo "1. $name doit mener à $ip : ajoute-le dans ton DNS (ou dans le fichier hosts de l'appareil)."
   echo "2. Sur chaque appareil, ouvre https://$name/device : le navigateur avertira la première fois."
   echo "   Windows : tape « infra-dash device windows » ici, et colle la ligne affichée dans PowerShell."
-  infra-dash device
+  /usr/local/bin/infra-dash device
   echo
 elif [ -z "$crt" ]; then
   echo "Le navigateur avertira que le certificat n'est pas reconnu. C'est normal s'il montre cette empreinte SHA-256 :"
