@@ -402,7 +402,21 @@ impl State {
                 }
                 v["networks"] = json!(["bridge", "host", "none", "br0", "proxy"]);
                 v["roots"] = json!([]);
+                v["pass"] = json!("apercu");
                 Ok(v)
+            }
+            ["machines", _, "v1", "folders", at] => {
+                let at = unb64(at).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+                let l: &[&str] = match at.as_str() {
+                    "/mnt" => &["cache", "disk1", "disk2", "user"],
+                    "/mnt/user" => &["appdata", "documents", "films", "photos", "series", "telechargements"],
+                    "/mnt/user/appdata" => &["adguard", "jellyfin", "notes", "photos", "portainer", "searxng"],
+                    "/mnt/user/appdata/jellyfin" => &["config", "cache"],
+                    "/mnt/user/films" => &["Animation", "Documentaires"],
+                    a if a.starts_with("/mnt/user/") => return Ok(json!({"missing": true, "dirs": []})),
+                    _ => return Err("seulement les dossiers de /mnt".into()),
+                };
+                Ok(json!({"dirs": l, "cut": false}))
             }
             ["machines", id, "v1", kind @ ("stacks" | "containers"), name, "compose"] => {
                 let key = format!("{id}/{name}");

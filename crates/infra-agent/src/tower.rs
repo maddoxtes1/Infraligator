@@ -3,7 +3,7 @@
 //! Les dockers créés par la page Docker d'Unraid : lire leur modèle, le changer,
 //! en ajouter un. Le docker est toujours refait par le programme d'Unraid.
 use crate::config::{Config, Mode};
-use crate::{compose_check, docker, exec, stacks};
+use crate::{compose_check, docker, exec, folders, stacks};
 use infra_common::http::BoxError;
 use infra_common::util::write_atomic;
 use infra_proto::dockerman::{Form, Node, Risk, build, parse};
@@ -266,13 +266,18 @@ async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     if new == old && !other {
         return Err("rien à changer".into());
     }
+    // Un dossier déjà écrit dans Unraid reste comme il est.
+    let had = old.paths();
+    let dirs = folders::missing(Path::new(folders::TOP), &new.paths().into_iter().filter(|p| !had.contains(p)).collect::<Vec<_>>())?;
     // L'image d'abord : une image introuvable ne doit rien arrêter.
     let mut out = if new.image() == old.image() && !other { String::new() } else { fetch(&new.image(), p).await? };
     let run = was["state"] == "running";
+    let dirs = folders::make(&dirs)?;
     write_atomic(&file.with_extension(KEEP), text.as_bytes(), 0o600)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;
     let Err(why) = remake(cfg, name, Some(&was), run).await else {
         out += &format!("{name} : refait par Unraid avec sa nouvelle config\n");
+        out += &told(&dirs);
         return Ok((json!({}), out));
     };
     // Retour à ce qui marchait.
@@ -282,6 +287,7 @@ async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     }
     let now = state(cfg, name).await;
     let back = now.as_ref().is_some_and(|c| c["id"] == was["id"] && c["state"] == was["state"]) || remake(cfg, name, now.as_ref(), run).await.is_ok();
+    folders::undo(&dirs);
     let end = if back {
         "L'ancienne configuration est revenue."
     } else {
@@ -324,7 +330,9 @@ async fn create(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     }
     let file = own.unwrap_or(file);
     let new = check(cfg, name, p, form, base.as_ref().map(|b| &b.2)).await?;
+    let dirs = folders::missing(Path::new(folders::TOP), &new.paths())?;
     let mut out = fetch(&new.image(), p).await?;
+    let dirs = folders::make(&dirs)?;
     let was = std::fs::read(&file).ok();
     std::fs::create_dir_all(&d)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;
@@ -335,8 +343,10 @@ async fn create(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
             Some(t) => write_atomic(&file, &t, 0o600),
             None => std::fs::remove_file(&file),
         };
+        folders::undo(&dirs);
         return Err(made.err().unwrap_or_default().into());
     }
+    out += &told(&dirs);
     if p["start"] == true
         && let Err(e) = autostart(Path::new(START), name)
     {
@@ -344,6 +354,10 @@ async fn create(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     }
     // Il reste là même s'il ne démarre pas : ses journaux disent quoi corriger.
     Ok((made.err().map_or(json!({}), |w| json!({"warn": w})), out))
+}
+
+fn told(dirs: &[PathBuf]) -> String {
+    dirs.iter().map(|d| format!("dossier créé : {}\n", d.display())).collect()
 }
 
 /// Comme la page d'Unraid : une ligne de plus à la fin.
@@ -422,6 +436,16 @@ mod tests {
         let e = env("essai").await;
         assert!(e.contains(r#"PASS=a&b <\"'$(touch /pwned)`x`"#) || e.contains("PASS=a\\u0026b"), "{e}");
         assert!(!Path::new("/pwned").exists() && e.contains("/mnt/user/appdata/essai:/config:rw") && e.contains("8085"), "{e}");
+        // Son dossier, créé comme le fait Unraid ; un chemin perdu au redémarrage est refusé avant tout.
+        let m = std::fs::metadata("/mnt/user/appdata/essai").unwrap();
+        assert!(out.contains("dossier créé : /mnt/user/appdata/essai") && std::os::unix::fs::MetadataExt::uid(&m) == 99, "{out}");
+        for (p, danger) in [("/appdata/tv", true), ("/mnt/absent/tv", true), ("/mnt/user/appdata/refus/x", false)] {
+            let image = if danger { "demo:1" } else { "absente:9" };
+            let f = json!({"image": image, "network": "bridge", "fields": [{"kind": "Path", "name": "C", "target": "/c", "value": p, "mode": "rw"}]});
+            let e = apply(&cfg, "refus", &json!({"new": true, "allow_dangerous": true, "form": f})).await.unwrap_err().to_string();
+            assert!(!danger || e.contains("n'existe pas sur Unraid"), "{p} {e}");
+            assert!(!Path::new(p).exists() && up("refus").await.is_none(), "{p}");
+        }
         assert!(std::fs::read_to_string(START).unwrap().lines().any(|l| l == "essai"));
         assert!(apply(&cfg, "essai", &json!({"new": true, "form": made})).await.is_err(), "nom déjà pris");
         // Changé : un autre port, et le mot de passe jamais montré reste.

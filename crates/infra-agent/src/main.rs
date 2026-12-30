@@ -9,6 +9,7 @@ mod docker;
 mod enroll;
 mod erase;
 mod exec;
+mod folders;
 mod install;
 mod mask;
 mod nonces;

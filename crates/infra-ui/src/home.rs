@@ -3,7 +3,7 @@
 //! Accueil : des blocs, et dans chacun des données posées où on veut, de
 //! n'importe quelle machine. Rangement et formes : `infra_proto::layout`.
 use crate::core::{App, app};
-use crate::facts::{Fact, Kit, Sort, Source, Val, box_id, draw, facts, gone, kits, picked, pictures, sources, view_name, whole};
+use crate::facts::{Fact, Kit, Sort, Source, Val, box_id, charted, draw, facts, gone, kits, picked, pictures, sources, tracked, view_name, whole};
 use crate::js;
 use crate::look::{choices, small};
 use crate::parts::{CLICKS, arr, click_name, hours_name, kind_name, listed, only_chart, part_view, stat_names, summary};
@@ -1090,17 +1090,18 @@ fn tune_data(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, id: u32) -> i
         views: &'static [View],
         cols: Vec<(&'static str, &'static str)>,
         def: usize,
+        can: Vec<usize>,
         rows: Vec<(String, String)>,
     }
     let shape = Memo::new(move |_| {
         known.with(|k| {
             d.with(|d| {
                 let f = find(k, d.as_ref()?)?;
-                let (cols, def, rows) = match &f.val {
-                    Val::List { cols, def, rows } => (cols.clone(), *def, rows.iter().map(|r| (r.key.clone(), r.name.clone())).collect()),
-                    _ => (vec![], 0, vec![]),
+                let (cols, def, can, rows) = match &f.val {
+                    Val::List { cols, def, rows } => (cols.clone(), *def, tracked(rows.iter()), rows.iter().map(|r| (r.key.clone(), r.name.clone())).collect()),
+                    _ => (vec![], 0, vec![], vec![]),
                 };
-                Some(Shape { name: f.name, note: f.val == Val::Note, views: f.views(), cols, def, rows })
+                Some(Shape { name: f.name, note: f.val == Val::Note, views: f.views(), cols, def, can, rows })
             })
         })
     });
@@ -1135,11 +1136,18 @@ fn tune_data(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, id: u32) -> i
             {
                 let (cols, def, rows) = (s.cols.clone(), s.def, s.rows.clone());
                 let keys = StoredValue::new(cols.clone());
-                let shown = move |i: usize| d.with(|d| d.as_ref().is_some_and(|d| keys.with_value(|c| picked(d, c, def).contains(&i))));
+                // Dans un graphique, seulement ce qui a une courbe.
+                let can = StoredValue::new(s.can.clone());
+                let drawn = move || matches!(view.get(), Some(View::Chart | View::Waves));
+                let shown = move |i: usize| {
+                    let g = drawn();
+                    d.with(|d| d.as_ref().is_some_and(|d| keys.with_value(|c| if g { can.with_value(|l| charted(d, c, def, l)) } else { picked(d, c, def) }.contains(&i))))
+                };
                 (cols.len() > 1).then(|| view! {
-                    {move || (view.get() != Some(View::Sum)).then(|| view! { <div class="pick" role="group" aria-label=t("Informations montrées", "Information shown")><b>{t("Informations montrées", "Information shown")}</b><div class="row tight">
-                        {keys.get_value().into_iter().enumerate().map(|(i, (_, n))| view! { <button type="button" class="chip" aria-pressed=move || shown(i).to_string() on:click=move |_| e.patch_data(id, |d| {
-                            let l = keys.with_value(|c| { let mut l = picked(d, c, def); if l.contains(&i) { l.retain(|x| *x != i) } else { l.push(i) } l.iter().map(|x| c[*x].0.to_owned()).collect() });
+                    {move || (view.get() != Some(View::Sum) && (!drawn() || can.with_value(|l| l.len() > 1))).then(|| view! { <div class="pick" role="group" aria-label=t("Informations montrées", "Information shown")><b>{t("Informations montrées", "Information shown")}</b><div class="row tight">
+                        {keys.get_value().into_iter().enumerate().filter(|(i, _)| !drawn() || can.with_value(|l| l.contains(i))).map(|(i, (_, n))| view! { <button type="button" class="chip" aria-pressed=move || shown(i).to_string() on:click=move |_| e.patch_data(id, |d| {
+                            let l = keys.with_value(|c| { let mut l = picked(d, c, def); if drawn() { let g = can.with_value(|x| charted(d, c, def, x)); l.retain(|x| !can.with_value(|y| y.contains(x))); l.extend(g); }
+                            if l.contains(&i) { l.retain(|x| *x != i) } else { l.push(i) } l.iter().map(|x| c[*x].0.to_owned()).collect() });
                             d.cols = Some(l);
                         })>{n}</button> }).collect_view()}
                     </div></div> })}

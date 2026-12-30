@@ -5,11 +5,17 @@
       "version": "0.10.11",
       "date": "2026-12-30",
       "fr": [
+        "Docker sur Unraid : clique dans « Dossier sur Unraid » pour parcourir tes dossiers, ou écris un nouveau nom et il est créé. Un chemin qui serait perdu au redémarrage est refusé.",
+        "Graphiques d'une liste : processeur, mémoire et réseau de chaque docker, chacun dans son graphique, à la bonne échelle.",
+        "Listes qui défilent : la ligne de titre ne se mélange plus aux autres.",
         "Première version publiée sur la page GitHub du projet. Le dashboard y trouve maintenant les nouvelles versions tout seul, et n'accepte que celles signées par la clé du projet.",
         "Rien ne s'installe tout seul : c'est toujours toi qui cliques et qui signes.",
         "Les licences de tous les composants sont jointes à chaque version."
       ],
       "en": [
+        "Container on Unraid: click \"Folder on Unraid\" to browse your folders, or type a new name and it is created. A path that would be lost on reboot is refused.",
+        "Charts of a list: CPU, memory and network of every container, each in its own chart, at the right scale.",
+        "Scrolling lists: the header row no longer mixes with the others.",
         "First version published on the project's GitHub page. The dashboard now finds new versions there by itself, and accepts only those signed with the project's key.",
         "Nothing installs by itself: you still click and sign.",
         "The licences of all components come with every version."

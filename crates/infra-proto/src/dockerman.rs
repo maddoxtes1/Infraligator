@@ -289,6 +289,16 @@ impl Node {
         })
     }
 
+    /// Les dossiers de la machine qu'il ouvre.
+    pub fn paths(&self) -> Vec<String> {
+        self.fields().filter(|c| c.attr("Type").eq_ignore_ascii_case("path")).map(Node::used).filter(|v| !v.trim().is_empty()).collect()
+    }
+
+    /// Vide : c'est la valeur habituelle qu'Unraid prend.
+    fn used(&self) -> String {
+        Some(dec(&self.text)).filter(|v| !v.is_empty()).unwrap_or_else(|| self.attr("Default"))
+    }
+
     pub fn extra(&self) -> bool {
         ["ExtraParams", "PostArgs"].iter().any(|k| !self.get(k).trim().is_empty())
     }
@@ -531,8 +541,7 @@ pub fn build(old: Option<&Node>, name: &str, f: &Form) -> Result<(Node, Vec<Risk
         risks.push(Risk::Network(f.network.clone()));
     }
     for c in n.fields() {
-        // Vide : c'est la valeur habituelle qu'Unraid prend.
-        let v = Some(dec(&c.text)).filter(|v| !v.is_empty()).unwrap_or_else(|| c.attr("Default"));
+        let v = c.used();
         match c.attr("Type").to_ascii_lowercase().as_str() {
             "device" if !v.is_empty() => risks.push(Risk::Device(v)),
             "path" if !v.trim().is_empty() => risks.push(Risk::Path(v)),

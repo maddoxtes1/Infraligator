@@ -247,7 +247,7 @@ async fn route(app: Shared, ui: &Ui, peer: IpAddr, req: Request<Incoming>, path:
         }
         ("POST", ["machines", id, "release"]) => return send_agent(&app, &who, id, req).await,
         ("POST", ["machines", id, "blob"]) => return relay_blob(&app, &who, id, req).await,
-        ("GET", ["machines", id, "v1", rest @ ..]) if matches!(rest.first(), Some(&("containers" | "stacks" | "audit" | "jobs" | "templates"))) => {
+        ("GET", ["machines", id, "v1", rest @ ..]) if matches!(rest.first(), Some(&("containers" | "stacks" | "audit" | "jobs" | "templates" | "folders"))) => {
             let p = req.uri().path_and_query().map_or("", |p| p.as_str());
             let sub = p.split_once("/v1/").map_or("", |x| x.1);
             let auth = Some(header(req.headers(), AUTH_HEADER)).filter(|a| !a.is_empty());
@@ -812,17 +812,26 @@ impl Ctx<'_> {
         }))
     }
 
+    /// Une courbe, ou plusieurs avec `series` répété : une seule demande par graphique.
     fn metrics(&self) -> Res {
-        let series = query(self.query, "series").and_then(unescape).ok_or("not_found")?;
         let hours = query(self.query, "hours").and_then(|v| v.parse::<i64>().ok()).unwrap_or(24).clamp(1, 24 * 366);
+        let names: Vec<String> = self.query.unwrap_or("").split('&').filter_map(|p| p.strip_prefix("series=")).take(60).filter_map(unescape).collect();
+        match &names[..] {
+            [] => Err("not_found".into()),
+            [one] => self.curve(one, hours),
+            l => Ok(json!({"all": l.iter().map(|s| self.curve(s, hours)).collect::<Result<Vec<_>, _>>()?})),
+        }
+    }
+
+    fn curve(&self, series: &str, hours: i64) -> Res {
         let res = if hours <= 48 {
             60
-        } else if hours <= 24 * 30 || crate::db::detail(&series) {
+        } else if hours <= 24 * 30 || crate::db::detail(series) {
             900
         } else {
             3600
         };
-        let rows = self.app.db.all("SELECT ts,value FROM metrics WHERE series=?1 AND res=?2 AND ts>=?3 ORDER BY ts", (&series, res, now() - hours * 3600))?;
+        let rows = self.app.db.all("SELECT ts,value FROM metrics WHERE series=?1 AND res=?2 AND ts>=?3 ORDER BY ts", (series, res, now() - hours * 3600))?;
         // 500 points suffisent pour un graphique.
         let step = rows.len().div_ceil(500).max(1);
         let pts: Vec<Value> =

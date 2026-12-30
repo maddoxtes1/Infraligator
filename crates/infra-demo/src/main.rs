@@ -65,7 +65,7 @@ fn apps(api: &str, query: &str) -> Option<Option<Value>> {
 fn metrics(query: &str) -> Value {
     let get = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).unwrap_or("");
     let hours = get("hours").parse::<i64>().unwrap_or(24).clamp(1, 24 * 366);
-    let name = get("series");
+    let name = &get("series").replace("%3A", ":");
     let seed = name.bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b))) % 1000;
     let s = f64::from(u16::try_from(seed).unwrap_or(0));
     let step = (hours * 3600 / 300).max(60);
@@ -111,7 +111,9 @@ fn answer(sim: &Sim, method: &str, target: &str, auth: &str, body: &[u8]) -> (u1
     let js = |s: u16, v: Value| (s, "application/json", v.to_string().into_bytes());
     if let Some(api) = path.strip_prefix("/api/") {
         if api == "metrics" {
-            return js(200, metrics(query));
+            let l: Vec<&str> = query.split('&').filter(|p| p.starts_with("series=")).collect();
+            let hours = query.split('&').find(|p| p.starts_with("hours=")).unwrap_or("");
+            return js(200, if l.len() > 1 { json!({"all": l.iter().map(|s| metrics(&format!("{hours}&{s}"))).collect::<Vec<_>>()}) } else { metrics(query) });
         }
         if let Some(r) = apps(api, query) {
             return r.map_or_else(|| js(404, json!({"error": "not_found"})), |v| js(200, v));
@@ -121,6 +123,9 @@ fn answer(sim: &Sim, method: &str, target: &str, auth: &str, body: &[u8]) -> (u1
         {
             return (200, "image/png", b);
         }
+        // Les dossiers d'Unraid : le chemin demandé devient un morceau de l'adresse.
+        let at = query.split('&').find_map(|p| p.strip_prefix("at=")).filter(|_| api.ends_with("/v1/folders"));
+        let api = &at.map_or_else(|| api.to_owned(), |a| format!("{api}/{a}"));
         let body = serde_json::from_slice(body).unwrap_or_default();
         return match sim.lock().unwrap_or_else(PoisonError::into_inner).api(method, api, auth, &body) {
             Ok(v) => js(200, v),

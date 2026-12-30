@@ -442,12 +442,23 @@ pub fn open(a: App, go: &Go, name: &str, how: Click, class: &'static str) -> Any
 pub type Points = Vec<(f64, f64)>;
 
 pub fn points(a: App, series: &str, hours: u16) -> Points {
-    if series.is_empty() {
-        return vec![];
-    }
-    let s: String =
-        series.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
-    a.feed(&format!("/api/metrics?hours={hours}&series={s}"), 55.0).with(|v| arr(&v["points"]).filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect())
+    all_points(a, &[series.to_owned()], hours, |next| next().unwrap_or_default())
+}
+
+/// Plusieurs courbes en peu de demandes. `f` les reçoit une par une, dans l'ordre.
+pub fn all_points<T>(a: App, series: &[String], hours: u16, f: impl FnOnce(&mut dyn FnMut() -> Option<Points>) -> T) -> T {
+    let code = |s: &String| {
+        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect::<String>()
+    };
+    let ask: Vec<&String> = series.iter().filter(|s| !s.is_empty()).collect();
+    let mut got = ask.chunks(40).flat_map(|l| {
+        let q: String = l.iter().map(|s| format!("&series={}", code(s))).collect();
+        let read = |v: &Value| arr(&v["points"]).filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect::<Points>();
+        a.feed(&format!("/api/metrics?hours={hours}{q}"), 55.0)
+            .with(|v| if l.len() == 1 { vec![read(v)] } else { (0..l.len()).map(|i| read(&v["all"][i])).collect() })
+    });
+    let mut each = series.iter();
+    f(&mut || each.next().map(|s| if s.is_empty() { vec![] } else { got.next().unwrap_or_default() }))
 }
 
 /// Au-delà de cet écart entre deux points, la machine ne répondait pas.

@@ -32,6 +32,8 @@ pub struct Agent {
     config_path: PathBuf,
     etc: PathBuf,
     nonces: Nonces,
+    passes: crate::folders::Passes,
+    browsing: Arc<Semaphore>,
     audit: Audit,
     sampler: Sampler,
     smart: Smart,
@@ -75,6 +77,8 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
         load(&cfg.state_dir.join("tls")).or_else(|| load(&etc.join("tls"))).ok_or("aucun certificat valide : relancer « infra-agent enroll --force »")?;
     let agent = Arc::new(Agent {
         nonces: Nonces::open(&cfg.state_dir.join("nonces"))?,
+        passes: crate::folders::Passes::default(),
+        browsing: Arc::new(Semaphore::new(4)),
         audit: Audit::open(&cfg.log_dir)?,
         sampler: Sampler::default(),
         smart: Smart::default(),
@@ -215,13 +219,42 @@ impl Agent {
         load_signers(&self.etc).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "signers.json illisible"))
     }
 
+    /// Les cases d'un docker d'Unraid, avec de quoi choisir ses dossiers.
+    fn boxes(&self, v: Result<serde_json::Value, BoxError>) -> Reply {
+        match v {
+            Ok(mut v) => {
+                v["pass"] = self.passes.give().into();
+                ok(&v)
+            }
+            Err(e) => err(StatusCode::NOT_FOUND, &e.to_string()),
+        }
+    }
+
+    /// Un partage réseau qui ne répond plus bloque la lecture : quatre à la fois, pas plus.
+    async fn folders(&self, at: Option<Vec<u8>>) -> Reply {
+        let Some(at) = at.and_then(|b| String::from_utf8(b).ok()) else { return err(StatusCode::BAD_REQUEST, "chemin illisible") };
+        let Ok(slot) = self.browsing.clone().try_acquire_owned() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Unraid cherche encore : réessaie") };
+        let r = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            crate::folders::list(Path::new(crate::folders::TOP), &at)
+        });
+        match tokio::time::timeout(Duration::from_secs(15), r).await {
+            Ok(Ok(Ok(v))) => ok(&v),
+            Ok(Ok(Err(e))) => err(StatusCode::FORBIDDEN, &e),
+            _ => err(StatusCode::GATEWAY_TIMEOUT, "ce dossier ne répond pas"),
+        }
+    }
+
     async fn read(&self, req: &Request<Incoming>, path: &str, segs: &[&str]) -> Reply {
         let signers = match self.signers() {
             Ok(s) => s,
             Err(r) => return r,
         };
         // Le suivi d'une action n'apprend rien de plus que ce qu'on a signé.
-        let open = segs.get(1) == Some(&"jobs") || (is_monitoring_path(path) && signers.policy.monitoring_without_signature);
+        let q = req.uri().query();
+        let open = segs.get(1) == Some(&"jobs")
+            || (segs[1..] == ["folders"] && query(q, "pass").is_some_and(|p| self.passes.good(p)))
+            || (is_monitoring_path(path) && signers.policy.monitoring_without_signature);
         if !open {
             let env = req.headers().get(AUTH_HEADER).and_then(|h| unb64(h.to_str().ok()?)).and_then(|b| serde_json::from_slice::<Envelope>(&b).ok());
             let Some(env) = env else { return err(StatusCode::UNAUTHORIZED, "lecture à signer") };
@@ -232,7 +265,6 @@ impl Agent {
             }
         }
         let cfg = self.config();
-        let q = req.uri().query();
         let num = |k: &str, d: i64| query(q, k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
         let opt = |v: Option<Value>| v.map_or_else(|| err(StatusCode::NOT_FOUND, "non disponible sur cette machine"), |v| ok(&v));
         match segs[1..] {
@@ -250,11 +282,10 @@ impl Agent {
                 let what = if kind == "stacks" { erase::What::Stack(name) } else { erase::What::Container(name) };
                 erase::report(&cfg, what).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v))
             }
-            ["templates"] => crate::tower::view(&cfg, None).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v)),
-            ["templates", id] => crate::tower::saved(&cfg, id).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v)),
-            ["containers", name, "template"] if valid_container(name) => {
-                crate::tower::view(&cfg, Some(name)).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v))
-            }
+            ["templates"] => self.boxes(crate::tower::view(&cfg, None).await),
+            ["templates", id] => self.boxes(crate::tower::saved(&cfg, id).await),
+            ["folders"] if crate::tower::able(&cfg) => self.folders(query(q, "at").and_then(unb64)).await,
+            ["containers", name, "template"] if valid_container(name) => self.boxes(crate::tower::view(&cfg, Some(name)).await),
             ["containers", name, what] if valid_container(name) => {
                 let r = match what {
                     "stats" => docker::stats(&cfg.docker_socket, name).await,

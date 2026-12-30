@@ -11,6 +11,7 @@ use infra_proto::action::valid_container;
 use infra_proto::dockerman::{Field, Form};
 use leptos::prelude::*;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// Une ligne : un port, un dossier, une variable, une étiquette ou un appareil.
 type Flag = RwSignal<bool>;
@@ -58,6 +59,11 @@ struct Ed {
     extra: StoredValue<bool>,
     nets: RwSignal<Vec<String>>,
     roots: RwSignal<Vec<String>>,
+    /// Machine et laissez-passer pour lire ses noms de dossiers.
+    pass: RwSignal<(String, String)>,
+    /// La ligne dont la liste de dossiers est ouverte, et ce qu'on a déjà lu.
+    browse: RwSignal<Option<u32>>,
+    dirs: RwSignal<HashMap<String, Res<Value>>>,
     step: RwSignal<Step>,
     out: Text,
     /// Image prise dans un fichier du PC.
@@ -131,6 +137,9 @@ impl Ed {
             extra: StoredValue::new(false),
             nets: RwSignal::default(),
             roots: RwSignal::default(),
+            pass: RwSignal::default(),
+            browse: RwSignal::default(),
+            dirs: RwSignal::default(),
             step: RwSignal::new(Step::Edit),
             out: Text::default(),
             tar: RwSignal::default(),
@@ -187,6 +196,8 @@ impl Ed {
     fn places(self, v: &Value) {
         self.nets.set(words(&v["networks"]));
         self.roots.set(words(&v["roots"]));
+        self.pass.set((self.host.get_untracked(), text_of(&v["pass"])));
+        self.dirs.set(HashMap::new());
     }
 
     fn form(self) -> Form {
@@ -566,6 +577,137 @@ fn cell(label: &'static str, v: Text, hint: impl Into<String>) -> impl IntoView 
     view! { <label class="field"><span>{label}</span><input prop:value=v placeholder=hint autocomplete="off" spellcheck="false" on:input:target=move |x| v.set(x.target().value()) /></label> }
 }
 
+/// La case d'un dossier d'Unraid : la choisir ouvre la liste.
+fn place(e: Ed, r: Row, hint: String) -> impl IntoView {
+    let open = move || e.browse.set(Some(r.n));
+    view! { <label class="field"><span>{t("Dossier sur Unraid", "Folder on Unraid")}</span><input class="dir" prop:value=r.value placeholder=hint autocomplete="off" spellcheck="false" on:focus=move |_| open() on:click=move |_| open()
+    on:keydown=move |k| { if k.key() == "Escape" && e.browse.get_untracked().is_some() { k.stop_propagation(); e.browse.set(None); } }
+    on:input:target=move |x| { r.value.set(x.target().value()); open(); } /></label> }
+}
+
+/// Le dossier à montrer pour ce texte, et le début du nom tapé à la suite.
+fn cut(v: &str) -> (String, String) {
+    let v = v.trim();
+    if v != "/mnt" && !v.starts_with("/mnt/") {
+        return ("/mnt/user".into(), String::new());
+    }
+    match v.rsplit_once('/') {
+        Some(("", _)) => ("/mnt".into(), String::new()),
+        Some((d, n)) => (d.trim_end_matches('/').to_owned(), n.to_owned()),
+        None => ("/mnt/user".into(), String::new()),
+    }
+}
+
+impl Ed {
+    /// Lit un dossier une seule fois. Sans signature : celle des cases suffit.
+    fn look(self, at: String) {
+        let (host, pass) = self.pass.get_untracked();
+        if pass.is_empty() || host != self.host.get_untracked() || self.dirs.with_untracked(|d| d.contains_key(&at)) {
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            let r = self.a.get(&format!("/api/machines/{host}/v1/folders?at={}&pass={pass}", infra_proto::b64(at.as_bytes()))).await;
+            self.dirs.update(|d| {
+                d.insert(at, r);
+            });
+        });
+    }
+
+    /// Une nouvelle signature, quand le laissez-passer a trop vieilli ou que la machine a changé.
+    fn unlock(self) {
+        let (a, host) = (self.a, self.host.get_untracked());
+        a.run(async move {
+            let v = a.read(&host, "/v1/templates").await?;
+            self.places(&v);
+            Ok(())
+        });
+    }
+}
+
+/// Les dossiers d'Unraid sous la case, comme sur sa page Docker.
+fn folders(e: Ed, r: Row) -> impl IntoView {
+    let open = Memo::new(move |_| e.browse.get() == Some(r.n));
+    let at = Memo::new(move |_| r.value.with(|v| cut(v)));
+    let dir = Memo::new(move |_| at.get().0);
+    Effect::new(move |_| {
+        e.pass.track();
+        if open.get() {
+            e.look(dir.get());
+        }
+    });
+    let go = move |to: String| r.value.set(format!("{to}/"));
+    let crumbs = move || {
+        let d = dir.get();
+        let mut to = String::new();
+        d.split('/')
+            .skip(1)
+            .map(|p| {
+                to = format!("{to}/{p}");
+                let to = to.clone();
+                view! { <span>"/"</span><button type="button" class="link" on:click=move |_| go(to.clone())>{p.to_owned()}</button> }
+            })
+            .collect_view()
+    };
+    // Le dossier habituel de ce docker : il n'y a rien à chercher.
+    let own = move || {
+        let n = e.name.with(|n| n.trim().to_lowercase());
+        let to = format!("/mnt/user/appdata/{n}");
+        (n.len() > 1 && valid_container(&n) && !r.value.with(|v| v.trim().starts_with(&to))).then(|| {
+            let put = to.clone();
+            view! { <button type="button" class="own" on:click=move |_| { r.value.set(put.clone()); e.browse.set(None); }>{t("Prendre ", "Use ")}<b>{to}</b>{t(", son propre dossier", ", its own folder")}</button> }
+        })
+    };
+    let list = move || {
+        let (d, typed) = at.get();
+        let stale = e.pass.with(|p| p.1.is_empty() || e.host.with(|h| *h != p.0));
+        let got = e.dirs.with(|l| l.get(&d).cloned());
+        if stale || matches!(&got, Some(Err(x)) if x.contains("lecture à signer")) {
+            return view! { <p class="row">{t("La liste des dossiers est fermée.", "The folder list is locked.")}<button type="button" on:click=move |_| e.unlock()>{t("L'ouvrir (signature)", "Open it (signature)")}</button></p> }.into_any();
+        }
+        let v = match got {
+            None => return view! { <p class="muted small">{t("Lecture…", "Reading…")}</p> }.into_any(),
+            Some(Err(x)) => return view! { <p class="note bad">{explain(&x)}</p> }.into_any(),
+            Some(Ok(v)) => v,
+        };
+        let low = typed.to_lowercase();
+        let mut l: Vec<String> = words(&v["dirs"]).into_iter().filter(|n| n.to_lowercase().contains(&low)).collect();
+        l.sort_by_key(|n| !n.to_lowercase().starts_with(&low));
+        let there = l.contains(&typed);
+        let elsewhere = r.value.with(|v| !v.trim().is_empty() && !v.trim().starts_with("/mnt"));
+        // Un disque absent ne se crée pas : le dossier serait en mémoire vive.
+        let says = if elsewhere {
+            t(
+                "Ce chemin n'est pas dans le stockage d'Unraid. Choisis plutôt un dossier ici.",
+                "This path is not in Unraid's storage. Choose a folder here instead.",
+            )
+            .to_owned()
+        } else if d == "/mnt" || (v["missing"] == true && d.matches('/').count() < 3) {
+            t("Ouvre « user » : tous tes partages y sont.", "Open \"user\": all your shares are there.").to_owned()
+        } else if !typed.is_empty() && !there && v["cut"] != true {
+            format!("« {typed} » {}", t("n'existe pas encore : il sera créé à l'installation.", "does not exist yet: it will be created when installing."))
+        } else if v["missing"] == true {
+            t("Ce dossier n'existe pas encore : il sera créé à l'installation.", "This folder does not exist yet: it will be created when installing.")
+                .to_owned()
+        } else {
+            t(
+                "Clique pour ouvrir un dossier. Pour en créer un, écris son nom à la suite, dans la case.",
+                "Click to open a folder. To create one, type its name after the path, in the box.",
+            )
+            .to_owned()
+        };
+        view! {
+            {(!l.is_empty()).then(|| view! { <div class="names">{l.into_iter().map(|n| { let to = format!("{d}/{n}"); view! { <button type="button" on:click=move |_| go(to.clone())>{n}</button> } }).collect_view()}</div> })}
+            {(v["cut"] == true).then(|| view! { <p class="muted small">{t("Il y en a trop pour tout montrer : écris le nom complet.", "Too many to show them all: type the full name.")}</p> })}
+            <p class="small says">{says}</p>
+        }.into_any()
+    };
+    move || {
+        open.get().then(|| {
+            view! { <div class="dirs"><div class="row between"><div class="crumbs mono">{crumbs}</div>{move || r.value.with(|v| v.trim().starts_with("/mnt/")).then(|| view! { <button type="button" class="primary" on:click=move |_| { r.value.update(|v| if v.len() > 1 { *v = v.trim_end_matches('/').to_owned(); }); e.browse.set(None); }>{t("Prendre ce dossier", "Use this folder")}</button> })}</div>{own}{list}</div> }
+        })
+    }
+}
+
 fn line(e: Ed, r: Row) -> impl IntoView {
     let usual = r.usual.get_value();
     let own = r.own;
@@ -590,7 +732,7 @@ fn line(e: Ed, r: Row) -> impl IntoView {
                 {select(t("Type", "Type"), r.mode, pick(&[("tcp", "TCP"), ("udp", "UDP")]))}
             }.into_any(),
             "Path" => view! {
-                {cell(t("Dossier sur Unraid", "Folder on Unraid"), r.value, if own { "/mnt/user/appdata/mon-app".to_owned() } else if usual.is_empty() { must.unwrap_or("").to_owned() } else { usual })}
+                {place(e, r, if own { "/mnt/user/appdata/mon-app".to_owned() } else if usual.is_empty() { must.unwrap_or("").to_owned() } else { usual })}
                 {cell(t("Dossier dans le docker", "Folder in the container"), r.target, "/config")}
                 {select(t("Accès", "Access"), r.mode, pick(&[("rw", t("Lire et écrire", "Read and write")), ("ro", t("Lire", "Read only"))]))}
             }.into_any(),
@@ -608,6 +750,7 @@ fn line(e: Ed, r: Row) -> impl IntoView {
             }.into_any(),
         }}
         <button type="button" class="link" on:click=move |_| e.rows.update(|l| l.retain(|x| x.n != r.n))>{t("Retirer", "Remove")}</button>
+        {(r.kind == "Path").then(|| folders(e, r))}
         {(!about.is_empty() && about.len() < 400).then(|| view! { <p class="muted small wide">{about}</p> })}
     </div> }
 }
@@ -632,7 +775,7 @@ fn show(e: Ed) {
         let (l, one) = (l.clone(), l.len() < 2);
         view! {
             <div class="tpl-head">{x_head(move || if e.new.get() { format!("{}{where_to}", t("Nouveau docker sur ", "New container on ")) } else { format!("{}{}", t("Config de ", "Settings of "), e.name.get_untracked()) }, move || a.close())}</div>
-            <div class="tpl ed uform">
+            <div class="tpl ed uform" on:focusin=move |x| { if event_target::<leptos::web_sys::Element>(&x).closest(".dirs, .dir").ok().flatten().is_none() { e.browse.set(None); } }>
                 <div class="side-by">
                     {about(e)}
                     {(e.new.get_untracked() && !one).then(|| select("Unraid", e.host, l))}

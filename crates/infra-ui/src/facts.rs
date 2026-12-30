@@ -6,7 +6,7 @@ use crate::core::{App, now, text_of};
 use crate::docker::{self, state_word};
 use crate::js;
 use crate::pages::wall_vm;
-use crate::parts::{self, Go, arr, hours_name, path, pct, points};
+use crate::parts::{self, Go, arr, hours_name, path, pct};
 use crate::text::{bytes, lang, power_word, span, t};
 use crate::unraid::{
     array_space, asleep, disk_count, disk_name, health, heat, hottest, kept_on, memory_use, own_disks, parity_act, parity_state, parity_word, past_speed,
@@ -135,8 +135,23 @@ pub struct Row {
     word: String,
     cells: Vec<Cell>,
     go: Option<Go>,
-    /// Sa courbe à elle, dans la vue « Graph ».
-    series: Option<(String, Unit)>,
+    /// Ses courbes, dans la vue « Graph » : une par information mesurée.
+    tracks: Vec<Track>,
+}
+
+/// La courbe d'une information (`col` : son numéro dans la liste).
+#[derive(Clone, PartialEq)]
+struct Track {
+    col: usize,
+    /// Plusieurs séries s'additionnent : ce qui entre et ce qui sort.
+    series: Vec<String>,
+    unit: Unit,
+    /// Une série gardée en % de quelque chose, remise dans son unité.
+    by: f64,
+}
+
+fn track(col: usize, series: String, unit: Unit) -> Track {
+    Track { col, series: vec![series], unit, by: 1.0 }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -144,6 +159,7 @@ pub enum Unit {
     Rate,
     Ms,
     Plain,
+    Bytes,
     /// De 0 à 100.
     Pct,
 }
@@ -201,7 +217,7 @@ impl Fact {
             Val::Text(_) => &[View::Text, View::Num, View::Tag],
             Val::Clock => &[View::Num, View::Text, View::Tag],
             Val::Note => &[View::Text, View::Num, View::Tag],
-            Val::List { rows, .. } if rows.iter().any(|r| r.series.is_some()) => {
+            Val::List { rows, .. } if rows.iter().any(|r| !r.tracks.is_empty()) => {
                 &[View::List, View::Rich, View::Cards, View::Bars, View::Chart, View::Waves, View::Sum]
             }
             Val::List { .. } => &[View::List, View::Rich, View::Cards, View::Bars, View::Sum],
@@ -281,6 +297,7 @@ fn show(u: Unit, v: f64) -> String {
     match u {
         Unit::Rate => per(v),
         Unit::Ms => ms(v),
+        Unit::Bytes => bytes(v),
         Unit::Plain => format!("{v:.2}"),
         Unit::Pct => pct(Some(v)),
     }
@@ -459,7 +476,7 @@ fn each_core(l: &Value, at: &str) -> Option<Fact> {
             word: String::new(),
             cells: vec![part(c.as_f64().map(|c| c / 10.0), 95.0)],
             go: None,
-            series: Some((format!("{at}core:{i}"), Unit::Pct)),
+            tracks: vec![track(0, format!("{at}core:{i}"), Unit::Pct)],
         })
         .collect();
     (!rows.is_empty()).then(|| list("cores", t("Cœurs du processeur", "CPU cores"), &[("p", t("Utilisé", "Used"))], 1, rows))
@@ -486,7 +503,15 @@ fn boxes(l: impl Iterator<Item = docker::Container>) -> Vec<Row> {
                 txt(c.data["image"].as_str().map(|i| i.rsplit('/').next().unwrap_or(i).to_owned()).unwrap_or_default()),
                 txt(c.machine_name.clone()),
             ],
-            series: Some((format!("agent:{}:box:{}:cpu", c.machine, c.name), Unit::Pct)),
+            tracks: {
+                let s = |k: &str| format!("agent:{}:box:{}:{k}", c.machine, c.name);
+                let mut l = vec![track(0, s("cpu"), Unit::Pct)];
+                if let Some(m) = u["mem_limit"].as_f64().filter(|m| *m > 0.0) {
+                    l.push(Track { by: m / 100.0, ..track(1, s("mem"), Unit::Bytes) });
+                }
+                l.push(Track { series: vec![s("netin"), s("netout")], ..track(2, String::new(), Unit::Rate) });
+                l
+            },
             go: Some(Go::Container(c.machine, c.name.clone())),
             name: c.name,
         }
@@ -544,7 +569,9 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
                     txt(if g["type"] == "lxc" { "LXC" } else { "VM" }),
                 ],
                 go: Some(Go::Page(format!("/machines/{}", machine_of(v, i, g)))),
-                series: None,
+                tracks: [(0, "cpu", Unit::Pct), (1, "mem", Unit::Pct), (2, "net", Unit::Rate)]
+                    .map(|(c, k, u)| track(c, format!("proxmox:{}:vm:{}:{k}", i["id"], g["vmid"]), u))
+                    .into(),
             }
         })
         .collect();
@@ -566,7 +593,7 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
                     txt(text_of(&s["type"])),
                 ],
                 go: None,
-                series: None,
+                tracks: vec![track(0, format!("proxmox:{}:store:{}:{}", i["id"], text_of(&s["node"]), text_of(&s["storage"])), Unit::Pct)],
             }
         })
         .collect();
@@ -593,7 +620,7 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
                 },
                 cells: vec![txt(text_of(&k["model"])), amount(k["size"].as_f64(), size), part(k["wearout"].as_f64().map(|w| 100.0 - w), 90.0)],
                 go: None,
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -622,7 +649,7 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
                 },
                 cells: vec![txt(when(&x["start"])), opt(x["end"].as_i64().zip(x["start"].as_i64()).map(|(e, s)| span(e - s))), txt(text_of(&x["user"]))],
                 go: None,
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -769,7 +796,12 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
                 ],
                 go: page(),
                 // En ligne sans délai : OPNsense ne surveille pas cette passerelle.
-                series: (!up || g["delay"].is_number()).then(|| (format!("{at}gw:{}:delay", text_of(&g["name"])), Unit::Ms)),
+                tracks: if !up || g["delay"].is_number() {
+                    let s = |k: &str| format!("{at}gw:{}:{k}", text_of(&g["name"]));
+                    vec![track(0, s("delay"), Unit::Ms), track(1, s("loss"), Unit::Pct)]
+                } else {
+                    vec![]
+                },
             }
         })
         .collect();
@@ -791,7 +823,7 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
                     txt(text_of(&w["if"])),
                 ],
                 go: page(),
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -806,7 +838,7 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
             word: if on { t("En ligne", "Online") } else { t("Absent", "Away") }.into(),
             cells,
             go: page(),
-            series: None,
+            tracks: vec![],
         }
     }));
     let ifs: Vec<&Value> = arr(&d["traffic"]["ifs"]).collect();
@@ -826,7 +858,7 @@ fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
                 txt(text_of(&x["device"])),
             ],
             go: page(),
-            series: Some((format!("{at}if:{}:in", text_of(&x["id"])), Unit::Rate)),
+            tracks: [(0, "in"), (1, "out")].map(|(c, k)| track(c, format!("{at}if:{}:{k}", text_of(&x["id"])), Unit::Rate)).into(),
         })
         .collect();
     let carp: Vec<String> = arr(&d["carp"]).map(|c| text_of(if c["status_txt"].is_string() { &c["status_txt"] } else { &c["status"] })).collect();
@@ -976,7 +1008,7 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
                         txt(text_of(&k["source"])),
                     ],
                     go: Some(Go::Page(format!("/machines/{id}"))),
-                    series: None,
+                    tracks: vec![track(0, format!("{at}disk:{}", text_of(&k["mount"])), Unit::Pct)],
                 }
             })
             .collect();
@@ -1044,7 +1076,7 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
                 word: if ok { t("Répond", "Answers") } else { t("Ne répond pas", "No answer") }.into(),
                 cells: vec![amount(k["ms"].as_f64(), |m| format!("{m:.0} ms"))],
                 go: None,
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -1107,7 +1139,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                 txt(sw_all),
             ],
             go: page(),
-            series: None,
+            tracks: vec![],
         }
     };
     let cols = [
@@ -1195,7 +1227,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                         word: if e > 0 { t("Erreurs", "Errors") } else { t("Sans erreur", "Clean") }.into(),
                         cells: vec![opt(h["duration"].as_i64().map(span)), txt(past_speed(h)), txt(e.to_string())],
                         go: page(),
-                        series: None,
+                        tracks: vec![],
                     }
                 })
                 .collect(),
@@ -1238,7 +1270,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                     Cell { bad: e > 0, ..txt(e.to_string()) },
                 ],
                 go: page(),
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -1317,7 +1349,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                         txt(text_of(&x["comment"])),
                     ],
                     go: page(),
-                    series: None,
+                    tracks: vec![],
                 }
             })
             .collect(),
@@ -1342,7 +1374,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                     word: if open { t("Sans mot de passe", "No password") } else { t("Protégé", "Protected") }.into(),
                     cells: vec![n("write"), n("read"), txt(text_of(&u["desc"]))],
                     go: page(),
-                    series: None,
+                    tracks: vec![],
                 }
             })
             .collect(),
@@ -1371,7 +1403,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                             txt(text_of(&x["errors"])),
                         ],
                         go: page(),
-                        series: None,
+                        tracks: vec![],
                     }
                 })
                 .collect(),
@@ -1412,7 +1444,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                 word: if grave { t("Grave", "Serious") } else { t("À voir", "To see") }.into(),
                 cells: vec![opt(x["opened"].as_i64().map(|o| span(now() - o))), txt(text_of(&x["body"]))],
                 go: go("/alerts"),
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -1429,7 +1461,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                 word: t("À mettre à jour", "Update available").into(),
                 cells: vec![txt("Image"), txt(used.join(", "))],
                 go: go("/updates"),
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -1440,7 +1472,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
         word: format!("{} {}", m["live"]["data"]["system"]["apt"]["count"], t("paquets", "packages")),
         cells: vec![txt(t("Système", "System")), txt("")],
         go: go("/updates"),
-        series: None,
+        tracks: vec![],
     }));
     let machines = arr(&v["machines"])
         .filter(|m| m["state"] == "active" && m["mode"] != "proxmox")
@@ -1468,7 +1500,9 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                     txt(text_of(&m["live"]["data"]["system"]["os"])),
                 ],
                 go: Some(Go::Page(format!("/machines/{}", text_of(&m["id"])))),
-                series: None,
+                tracks: [(0, "cpu", Unit::Pct), (1, "mem", Unit::Pct), (3, "net", Unit::Rate)]
+                    .map(|(c, k, u)| track(c, format!("agent:{}:{k}", text_of(&m["id"])), u))
+                    .into(),
             }
         })
         .collect();
@@ -1504,7 +1538,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                     Cell { days: parts::past(p, &calls), ..Cell::default() },
                 ],
                 go: go("/settings/sites"),
-                series: Some((format!("probe:{}:ms", p["id"]), Unit::Ms)),
+                tracks: vec![track(0, format!("probe:{}:ms", p["id"]), Unit::Ms)],
             }
         })
         .collect();
@@ -1522,7 +1556,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                 word: if on { t("En marche", "Running") } else { t("Arrêtée", "Off") }.into(),
                 cells: vec![txt(l.url.split("//").nth(1).unwrap_or("").trim_end_matches('/').to_owned())],
                 go: Some(Go::Container(m.into(), c.into())),
-                series: None,
+                tracks: vec![],
             })
         })
         .collect();
@@ -1539,7 +1573,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                 word: if ok { String::new() } else { t("Refusé", "Refused").into() },
                 cells: vec![txt(when(&e["ts"])), txt(d)],
                 go: go("/audit"),
-                series: None,
+                tracks: vec![],
             }
         })
         .collect();
@@ -1669,6 +1703,24 @@ pub fn picked(d: &Datum, cols: &[(&'static str, &'static str)], def: usize) -> V
     }
 }
 
+/// Informations de cette liste qui ont une courbe.
+pub fn tracked<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<usize> {
+    let mut l: Vec<usize> = rows.flat_map(|r| r.tracks.iter().map(|t| t.col)).collect();
+    l.sort_unstable();
+    l.dedup();
+    l
+}
+
+/// Celles que montre un graphique : les choisies. Sinon toutes pour un docker,
+/// une VM ou une machine, et la première ailleurs.
+pub fn charted(d: &Datum, cols: &[(&'static str, &'static str)], def: usize, can: &[usize]) -> Vec<usize> {
+    let mut l: Vec<usize> = if d.cols.is_some() { picked(d, cols, def).into_iter().filter(|i| can.contains(i)).collect() } else { vec![] };
+    if l.is_empty() {
+        l.extend(can.iter().take(if d.cols.is_none() && pictures(&d.key) { 3 } else { 1 }));
+    }
+    l
+}
+
 fn rows_view(a: App, d: &Datum, name: String, cols: &[(&'static str, &'static str)], def: usize, rows: &[Row], edit: bool) -> AnyView {
     let pick = picked(d, cols, def);
     let rows: Vec<&Row> = rows.iter().filter(|r| !d.off.contains(&r.key)).collect();
@@ -1708,30 +1760,45 @@ fn rows_view(a: App, d: &Datum, name: String, cols: &[(&'static str, &'static st
             </div> }).collect_view()}</div> }.into_any()
         }
         View::Chart | View::Waves => {
-            // Le dernier chiffre : la première information qui se mesure.
-            let live = |r: &Row| r.cells.iter().find(|c| c.n.is_some()).map_or_else(|| "–".to_owned(), |c| c.text.clone());
+            let on = charted(d, cols, def, &tracked(rows.iter().copied()));
             // Une ligne sans courbe : on dit pourquoi, au lieu d'un cadre vide.
-            let mute: Vec<&str> = rows.iter().filter(|r| r.series.is_none()).map(|r| r.name.as_str()).collect();
+            let mute: Vec<&str> = rows.iter().filter(|r| r.tracks.is_empty()).map(|r| r.name.as_str()).collect();
             let why = if d.key == "gw" {
                 t("pas mesurée. Sa surveillance est coupée dans OPNsense (Système, Passerelles).", "not measured. Its monitoring is off in OPNsense (System, Gateways).")
             } else {
                 t("pas de mesure", "no measurement")
             };
             let mute = (!mute.is_empty()).then(|| view! { <span class="muted small">{format!("{} : {why}", mute.join(", "))}</span> });
+            let line = |hue: usize, r: &Row, x: &Track, name: String| Line {
+                hue,
+                series: x.series.clone(),
+                by: x.by,
+                name,
+                live: r.cells.get(x.col).map_or_else(|| "–".to_owned(), |c| if x.unit == Unit::Pct { c.n.map_or_else(|| "–".into(), fine) } else { c.text.clone() }),
+            };
+            let of = |r: &Row, i: usize| r.tracks.iter().find(|x| x.col == i).cloned();
             if d.view == View::Chart {
-                let unit = rows.iter().find_map(|r| r.series.as_ref()).map_or(Unit::Pct, |s| s.1);
-                let mut l: Vec<Line> = rows.iter().filter_map(|r| r.series.as_ref().filter(|s| s.1 == unit).map(|s| Line { series: s.0.clone(), name: r.name.clone(), live: live(r) })).collect();
-                let all = l.len();
-                l.truncate(12);
-                let more = (all > 12).then(|| {
-                    let s = if lang() == "en" { format!("The first 12 of {all}. Choose the rows in this data's settings.") } else { format!("Les 12 premières sur {all}. Les lignes se choisissent dans la config de cette donnée.") };
-                    view! { <span class="muted small">{s}</span> }
+                // Un graphique par information : chacune a son échelle.
+                let all = on.iter().map(|i| {
+                    let l: Vec<(Line, Unit)> = rows.iter().enumerate().filter_map(|(n, r)| of(r, *i).map(|x| (line(n, r, &x, r.name.clone()), x.unit))).collect();
+                    let unit = l.first().map_or(Unit::Pct, |x| x.1);
+                    let title = if cols.len() > 1 { format!("{name} · {}", cols[*i].1) } else { name.clone() };
+                    curve(a, d, title, String::new(), l.into_iter().map(|x| x.0).collect(), Some(unit))
                 });
-                return view! { {curve(a, d, name, String::new(), l, (unit != Unit::Pct).then_some(unit))}{mute}{more} }.into_any();
+                return if on.len() > 1 {
+                    view! { <div class="waves tall">{all.map(|c| view! { <div>{c}</div> }).collect_view()}</div>{mute} }.into_any()
+                } else {
+                    view! { {all.collect_view()}{mute} }.into_any()
+                };
             }
-            let l = rows.iter().filter_map(|r| {
-                let (s, u) = r.series.clone()?;
-                Some(view! { <div>{curve(a, d, r.name.clone(), live(r), vec![Line { series: s, name: String::new(), live: String::new() }], (u != Unit::Pct).then_some(u))}</div> })
+            let l = rows.iter().flat_map(|r| {
+                on.iter().filter_map(|i| {
+                    let x = of(r, *i)?;
+                    let l = line(0, r, &x, String::new());
+                    let title = if on.len() > 1 { format!("{} · {}", r.name, cols[*i].1) } else { r.name.clone() };
+                    Some(view! { <div>{curve(a, d, title, l.live.clone(), vec![l], (x.unit != Unit::Pct).then_some(x.unit))}</div> })
+                })
+                .collect::<Vec<_>>()
             });
             view! { <div class="waves">{l.collect_view()}</div>{mute} }.into_any()
         }
@@ -1750,19 +1817,25 @@ fn rows_view(a: App, d: &Datum, name: String, cols: &[(&'static str, &'static st
 
 /// Une ligne d'un graphique, et son dernier chiffre.
 struct Line {
-    series: String,
+    series: Vec<String>,
+    by: f64,
     name: String,
     live: String,
+    /// Sa couleur : la même dans tous les graphiques d'une liste.
+    hue: usize,
 }
 
 /// Les lignes d'une donnée ; `who` : sa machine, quand il y en a plusieurs.
 fn lines_of(who: &str, f: &Fact) -> Vec<Line> {
     match &f.val {
-        Val::Pct { p, series, .. } => vec![Line { series: series.clone(), name: who.to_owned(), live: pct(*p) }],
+        Val::Pct { p, series, .. } => vec![Line { series: vec![series.clone()], by: 1.0, name: who.to_owned(), live: pct(*p), hue: 0 }],
         Val::Num { series, text, .. } => {
             let one = series.len() == 1;
             let name = |n: &str| if who.is_empty() || n.is_empty() { format!("{who}{n}") } else { format!("{who}, {}", n.to_lowercase()) };
-            series.iter().map(|(s, n)| Line { series: s.clone(), name: name(n), live: if one { text.clone() } else { String::new() } }).collect()
+            series
+                .iter()
+                .map(|(s, n)| Line { series: vec![s.clone()], by: 1.0, name: name(n), live: if one { text.clone() } else { String::new() }, hue: 0 })
+                .collect()
         }
         _ => vec![],
     }
@@ -1770,20 +1843,57 @@ fn lines_of(who: &str, f: &Fact) -> Vec<Line> {
 
 /// Une couleur par ligne, douze au plus ; les six dernières sont aussi en pointillés,
 /// pour qui distingue mal les couleurs.
-fn line_class(i: usize, of: usize) -> String {
+fn line_class(i: usize, hue: usize, of: usize) -> String {
     match (of, i) {
         (1, _) | (2, 0) => "one".into(),
         (2, _) => "two".into(),
-        _ => format!("l{}{}", i % 12, if i > 5 { " dash" } else { "" }),
+        _ => format!("l{hue}{}", if hue > 5 { " dash" } else { "" }),
     }
 }
 
-/// Une ou plusieurs courbes dans un même cadre. Sans unité : de 0 à 100 %.
+/// Un petit pourcentage garde un chiffre après la virgule.
+fn fine(p: f64) -> String {
+    if p > 0.0 && p < 10.0 { format!("{p:.1} %") } else { pct(Some(p)) }
+}
+
+/// Une ou plusieurs courbes dans un même cadre. Une seule en % va de 0 à 100 ;
+/// plusieurs se comparent : le haut du cadre est la plus grande, écrite au-dessus.
 fn curve(a: App, d: &Datum, name: String, live: String, series: Vec<Line>, unit: Option<Unit>) -> AnyView {
     let hours = d.hours;
-    let data: Vec<(parts::Points, Line)> = series.into_iter().map(|l| (points(a, &l.series, hours), l)).collect();
+    let mut data: Vec<(parts::Points, Line)> = parts::all_points(a, &series.iter().flat_map(|l| l.series.clone()).collect::<Vec<_>>(), hours, |next| {
+        series.into_iter().map(|l| (sum(l.series.iter().filter_map(|_| next()).collect(), l.by), l)).collect()
+    });
+    let all = data.len();
+    if all > 12 {
+        // Les douze plus grandes sur la période, dans l'ordre de la liste.
+        let peak = |p: &parts::Points| p.iter().map(|q| q.1).fold(0.0, f64::max);
+        let mut l: Vec<f64> = data.iter().map(|x| peak(&x.0)).collect();
+        l.sort_by(|a, b| b.total_cmp(a));
+        let (least, mut left) = (l[11], 12);
+        data.retain(|x| {
+            let keep = left > 0 && peak(&x.0) >= least;
+            left -= usize::from(keep);
+            keep
+        });
+    }
+    let more = (all > data.len()).then(|| {
+        let n = data.len();
+        let s = if lang() == "en" {
+            format!("The {n} highest of {all}. Choose the rows in this data's settings.")
+        } else {
+            format!("Les {n} plus hautes sur {all}. Les lignes se choisissent dans la config de cette donnée.")
+        };
+        view! { <span class="muted small">{s}</span> }
+    });
     let empty = data.iter().all(|d| d.0.len() < 2);
-    let top = if unit.is_some() { data.iter().flat_map(|d| d.0.iter().map(|p| p.1)).fold(0.0, f64::max).max(0.001) * 1.1 } else { 100.0 };
+    let max = data.iter().flat_map(|d| d.0.iter().map(|p| p.1)).fold(0.0, f64::max);
+    let share = matches!(unit, None | Some(Unit::Pct));
+    let top = if share && data.len() < 2 { 100.0 } else { max.max(if share { 0.1 } else { 0.001 }) * 1.1 };
+    // Sans place dans une liste, ou trop de lignes : une couleur chacune, dans l'ordre.
+    if data.iter().all(|x| x.1.hue == 0) || data.iter().any(|x| x.1.hue > 11) {
+        data.iter_mut().enumerate().for_each(|(i, x)| x.1.hue = i % 12);
+    }
+    let hues: Vec<usize> = data.iter().map(|x| x.1.hue).collect();
     let lines: Vec<String> = data.iter().map(|(p, _)| path(&p.iter().map(|q| (q.0, q.1 * 100.0 / top)).collect(), hours)).collect();
     let at = RwSignal::new(None::<f64>);
     let find = move |e: leptos::ev::PointerEvent| {
@@ -1794,7 +1904,8 @@ fn curve(a: App, d: &Datum, name: String, live: String, series: Vec<Line>, unit:
     let label = format!("{name}, {} : {live}", hours_name(hours));
     let n = data.len();
     let many = n > 1;
-    let say = move |v: f64| unit.map_or_else(|| pct(Some(v)), |u| show(u, v));
+    let say = move |v: f64| if share { fine(v) } else { unit.map_or_else(String::new, |u| show(u, v)) };
+    let live = if many && live.is_empty() && !empty { format!("max {}", say(max)) } else { live };
     let data = StoredValue::new(data);
     let moment = move |x: f64| now() as f64 - (1.0 - x) * f64::from(hours) * 3600.0;
     // Sous la souris : la valeur de cette ligne à ce moment-là.
@@ -1816,9 +1927,9 @@ fn curve(a: App, d: &Datum, name: String, live: String, series: Vec<Line>, unit:
         format!("{l}L300 100L{x} 100Z")
     });
     let legend = (many && !empty).then(|| {
-        let l = data.with_value(|l| l.iter().map(|(_, l)| (l.name.clone(), l.live.clone())).collect::<Vec<_>>());
-        view! { <div class="legend">{l.into_iter().enumerate().map(|(i, (name, live))| view! {
-            <span><i class=line_class(i, n)></i>{name}" "<b class="num">{move || at.get().map_or_else(|| live.clone(), |x| there(i, x).unwrap_or_else(|| "–".into()))}</b></span>
+        let l = data.with_value(|l| l.iter().map(|(_, l)| (l.name.clone(), l.live.clone(), l.hue)).collect::<Vec<_>>());
+        view! { <div class="legend">{l.into_iter().enumerate().map(|(i, (name, live, hue))| view! {
+            <span><i class=line_class(i, hue, n)></i>{name}" "<b class="num">{move || at.get().map_or_else(|| live.clone(), |x| there(i, x).unwrap_or_else(|| "–".into()))}</b></span>
         }).collect_view()}</div> }
     });
     view! {
@@ -1826,13 +1937,31 @@ fn curve(a: App, d: &Datum, name: String, live: String, series: Vec<Line>, unit:
         <svg class="wave" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label=label on:pointermove=move |e| at.set(find(e)) on:pointerleave=move |_| at.set(None)>
             <path class="guide" vector-effect="non-scaling-stroke" d="M0 0H300M0 50H300M0 100H300" />
             {fill.map(|l| view! { <path class="under" d=l /> })}
-            {lines.into_iter().enumerate().map(|(i, l)| view! { <path class=line_class(i, n) vector-effect="non-scaling-stroke" d=l /> }).collect_view()}
+            {lines.into_iter().enumerate().map(|(i, l)| view! { <path class=line_class(i, hues[i], n) vector-effect="non-scaling-stroke" d=l /> }).collect_view()}
             {move || at.get().map(|x| view! { <line class="x" x1=x * 300.0 x2=x * 300.0 y1="0" y2="100" vector-effect="non-scaling-stroke" /> })}
         </svg>
         {empty.then(|| view! { <span class="muted small">{t("La courbe se remplit avec le temps.", "The chart fills in over time.")}</span> })}
         {legend}
+        {more}
     }
     .into_any()
+}
+
+/// Plusieurs séries prises aux mêmes moments, additionnées.
+fn sum(l: Vec<parts::Points>, by: f64) -> parts::Points {
+    let mut l = l.into_iter();
+    let mut out = l.next().unwrap_or_default();
+    for p in l {
+        let mut i = 0;
+        for q in &mut out {
+            while p.get(i).is_some_and(|x| x.0 < q.0) {
+                i += 1;
+            }
+            q.1 += p.get(i).filter(|x| (x.0 - q.0).abs() < 1.0).map_or(0.0, |x| x.1);
+        }
+    }
+    out.iter_mut().for_each(|q| q.1 *= by);
+    out
 }
 
 /// Une donnée dont la machine n'est plus là, ou qui n'est plus donnée.

@@ -85,7 +85,7 @@ pub fn forbidden_always(c: &Value) -> Vec<String> {
 }
 
 /// Suit les liens symboliques de la partie qui existe déjà.
-fn resolve(p: &Path) -> Option<PathBuf> {
+pub fn resolve(p: &Path) -> Option<PathBuf> {
     if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
