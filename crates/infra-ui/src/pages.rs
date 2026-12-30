@@ -1210,11 +1210,14 @@ pub fn updates() -> impl IntoView {
     view! {
         {head(t("Mises à jour", "Updates"), button(t("Vérifier maintenant", "Check now"), "", move || async move { a.post("/api/updates/check", Value::Null).await?; a.say(t("Vérification lancée, une requête par image.", "Check started, one request per image.")); Ok(()) }))}
         {crate::versions::tabs("/updates")}
+        <p class="muted">{t("Tout se vérifie tout seul une fois par jour. Rien ne s'installe sans toi.", "Everything is checked by itself once a day. Nothing is installed without you.")}</p>
         <div class="card"><h2>{t("Système", "System")}</h2><div class="scroll"><table><tbody>
             {move || os.with(|l| l.iter().filter(|m| !m["live"]["data"]["system"]["apt"].is_null()).map(|m| {
                 let (id, s) = (text_of(&m["id"]), &m["live"]["data"]["system"]);
                 let n = s["apt"]["count"].as_i64().unwrap_or(0);
-                view! { <tr><td><a href=format!("/machines/{id}")>{text_of(&m["name"])}</a></td><td>{if n > 0 { badge("warning", format!("{n} {}", t("paquets", "packages"))) } else { badge("good", t("À jour", "Up to date")) }}{s["apt"]["security"].as_i64().filter(|x| *x > 0).map(|x| format!(" ({x} {})", t("de sécurité", "security")))}</td><td>{(n > 0).then(|| view! { <button type="button" on:click=move |_| act(a, id.clone(), "apt.upgrade", id.clone(), json!({}))>{t("Mettre à jour", "Upgrade")}</button> })}</td></tr> }
+                // Une liste trop vieille ou jamais reçue ne prouve pas que tout est à jour.
+                let blind = s["apt"]["update_ok"] == false || crate::core::now() - s["apt"]["checked"].as_i64().unwrap_or(0) > 3 * 86400;
+                view! { <tr><td><a href=format!("/machines/{id}")>{text_of(&m["name"])}</a><div class="muted small">{format!("{} {}", t("Vérifié le", "Checked"), when(&s["apt"]["checked"]))}</div></td><td>{if blind { badge("serious", t("Impossible à vérifier", "Cannot be checked")) } else { ().into_any() }}{if blind && n == 0 { ().into_any() } else if n > 0 { badge("warning", format!("{n} {}", t("paquets", "packages"))) } else { badge("good", t("À jour", "Up to date")) }}{s["apt"]["security"].as_i64().filter(|x| *x > 0).map(|x| format!(" ({x} {})", t("de sécurité", "security")))}</td><td>{(n > 0).then(|| view! { <button type="button" on:click=move |_| act(a, id.clone(), "apt.upgrade", id.clone(), json!({}))>{t("Mettre à jour", "Upgrade")}</button> })}</td></tr> }
             }).collect_view())}
         </tbody></table></div></div>
         <div class="card"><h2>{t("Images de conteneurs", "Container images")}</h2>
