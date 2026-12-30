@@ -861,7 +861,7 @@ impl State {
                 p["asked"] = json!(now());
                 self.pending.insert(id.into(), p);
                 return Ok(
-                    json!({"command": format!("infra-agent enroll --token JETON-DE-TEST --ca SHA256:… --listen {}:{} --from 192.0.2.10 --mode {}", s(&b["address"]), b["port"], s(&b["mode"])), "install": "perl -e '…commande de test, sans effet…'", "online": format!("curl … agent.sh … sh \"$f\" {}  # commande de test, sans effet", "ABCD-EFGH-JKMN-PQRS"), "expires": now() + 900}),
+                    json!({"command": format!("INFRA_TOKEN=JETON-DE-TEST infra-agent enroll --ca SHA256:… --listen {}:{} --from 192.0.2.10 --mode {}", s(&b["address"]), b["port"], s(&b["mode"])), "install": "perl -e '…commande de test, sans effet…'", "online": format!("curl … agent.sh … sh \"$f\" {}  # commande de test, sans effet", "ABCD-EFGH-JKMN-PQRS"), "expires": now() + 900}),
                 );
             }
             ("POST", ["machines", id, "connect"]) if self.pending.contains_key(*id) => return Ok(json!({"code": "314 159", "info": {}})),

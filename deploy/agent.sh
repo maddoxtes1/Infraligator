@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 # Installe l'agent d'Infraligator et relie la machine au dashboard.
 # Usage (root) : sh agent.sh CODE      (le code est affiché par « + Ajouter »)
+# ou INFRA_CODE=CODE sh agent.sh, pour que le code ne se voie pas dans « ps ».
 # Les empreintes viennent de la version publiée : le programme n'est lancé que
 # s'il est exactement celui-là.
 set -eu
@@ -11,7 +12,9 @@ case $(uname -m) in
   aarch64) arch=aarch64 sum='@AARCH64@' ;;
   *) echo "Processeur non pris en charge : $(uname -m)" >&2; exit 1 ;;
 esac
-[ $# -ge 1 ] || { echo "Il manque le code affiché par le dashboard." >&2; exit 2; }
+if [ -z "${INFRA_CODE:-}" ] && [ $# -ge 1 ]; then INFRA_CODE=$1; shift; fi
+export INFRA_CODE
+[ -n "${INFRA_CODE:-}" ] || { echo "Il manque le code affiché par le dashboard." >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "À lancer en root." >&2; exit 1; }
 [ -n "$sum" ] || { echo "Cette version n'existe pas pour ce processeur." >&2; exit 1; }
 f=$(mktemp /root/infra-agent.XXXXXX)

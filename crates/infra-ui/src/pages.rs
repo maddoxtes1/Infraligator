@@ -32,6 +32,19 @@ pub fn wall_vm(v: &Value, i: &Value) -> Option<(Value, Value)> {
     vm(&v["integrations"], i["at"].as_str()?).map(|(p, g)| (p.clone(), g.clone()))
 }
 
+/// Les agents posés sur un Proxmox relié : la même machine que lui, une seule ligne.
+fn hosts<'a>(v: &'a Value, i: &Value) -> Vec<&'a Value> {
+    if i["type"] != "proxmox" {
+        return Vec::new();
+    }
+    arr(&v["machines"]).filter(|m| m["mode"] == "proxmox" && m["state"] == "active" && m["host_instance"] == i["id"]).collect()
+}
+
+/// La ligne du Proxmox où cet agent est montré, s'il n'a pas la sienne.
+fn host_line(v: &Value, id: &str) -> Option<String> {
+    arr(&v["integrations"]).find(|i| hosts(v, i).iter().any(|m| m["id"] == id)).map(|i| format!("i:{}", i["id"]))
+}
+
 fn state_of(p: &str) -> State {
     match p {
         "on" => State::On,
@@ -375,10 +388,23 @@ fn server(v: &Value, i: &Value) -> Row {
         [n] if s != "disk" => format!("proxmox:{}:node:{}:{s}", i["id"], text_of(&n["node"])),
         _ => String::new(),
     };
+    // Son agent complète la clé, et la remplace si elle ne répond plus.
+    let agents = hosts(v, i);
+    let seen: Vec<&Value> = agents.iter().filter(|m| m["power"] == "on").map(|m| &m["live"]["data"]["system"]).collect();
+    let total = |k: &str| seen.iter().filter_map(|s| s[k].as_f64()).reduce(|a, b| a + b);
+    let cpu = cpu.or_else(|| seen.iter().filter_map(|s| s["cpu_permille"].as_f64()).reduce(f64::max).map(|c| c / 10.0));
+    let mem = mem.or_else(|| total("mem_total").zip(total("mem_available")).filter(|x| x.0 > 0.0).map(|(t, a)| (t - a, t)));
     let gw: Vec<&Value> = d["gateways"].as_array().into_iter().flatten().collect();
     let sub = if pve {
         let g = d["guests"].as_array().map_or(0, Vec::len);
-        format!("Proxmox · {g} {}", t("machines", "guests"))
+        let mute = agents.iter().any(|m| m["power"] == "mute");
+        // Devant, car la fin de la ligne peut être coupée.
+        let (first, last) = match (agents.is_empty(), mute) {
+            (true, _) => ("", ""),
+            (_, true) => (t("Agent muet · ", "Agent silent · "), ""),
+            _ => ("", t(" · avec agent", " · with agent")),
+        };
+        format!("{first}Proxmox · {g} {}{last}", t("machines", "guests"))
     } else {
         format!(
             "OPNsense {} · {}/{} {}",
@@ -426,8 +452,13 @@ fn server(v: &Value, i: &Value) -> Row {
             },
         ],
         sum: [None; 3],
-        net: its.as_ref().and_then(|x| x.1["net"].as_f64()).filter(|_| on),
-        up: nodes.iter().filter_map(|n| n["uptime"].as_i64()).min().or_else(|| its.as_ref()?.1["uptime"].as_i64().filter(|_| on)),
+        net: its.as_ref().and_then(|x| x.1["net"].as_f64()).filter(|_| on).or_else(|| total("net")),
+        up: nodes
+            .iter()
+            .filter_map(|n| n["uptime"].as_i64())
+            .min()
+            .or_else(|| seen.iter().filter_map(|s| s["uptime"].as_i64()).min())
+            .or_else(|| its.as_ref()?.1["uptime"].as_i64().filter(|_| on)),
         can: if its.is_some() { powers(p) } else { [false; 3] },
         group: [if pve { format!("p{}", i["id"]) } else { its.as_ref().map(|(p, _)| format!("p{}", p["id"])).unwrap_or_default() }, category(i, v)],
         icon: (format!("inst:{}", i["id"]), format!("l:{}", text_of(&i["type"]))),
@@ -440,7 +471,7 @@ fn rows(v: &Value) -> Vec<Row> {
     let list = |k: &str| v[k].as_array().into_iter().flatten();
     let mut out: Vec<Row> = list("integrations").map(|i| server(v, i)).collect();
     let mut ours: HashSet<String> = list("integrations").filter_map(|i| i["at"].as_str().map(str::to_owned)).collect();
-    for m in list("machines") {
+    for m in list("machines").filter(|m| m["id"].as_str().is_none_or(|k| host_line(v, k).is_none())) {
         if let Some((i, g)) = guest(v, m) {
             ours.insert(format!("{}/{}", i["id"], g["vmid"]));
         }
@@ -489,6 +520,12 @@ pub fn machines(first: &str, set: bool) -> impl IntoView + use<> {
             crate::machine::settings(a, first.to_owned());
         }
     }
+    // Un lien vers l'agent d'un Proxmox ouvre la ligne de ce Proxmox.
+    Effect::new(move |_| {
+        if let Some(k) = l.open.get().and_then(|k| a.view.with(|v| host_line(v, &k))) {
+            l.open.set(Some(k));
+        }
+    });
     let go = Callback::new(move |(keys, op)| power(a, Some(l), keys, op));
     let kit = Kit {
         title: "Machines",
@@ -581,8 +618,16 @@ fn same_one(a: App, i: &Value) -> Option<AnyView> {
 }
 
 /// Une ou plusieurs machines ou serveurs, oubliés par le dashboard.
-fn erase_many(a: App, l: List, keys: Vec<String>) {
-    let list: Vec<(String, String)> = keys.iter().filter(|k| !k.starts_with("g:")).filter_map(|k| l.row(k).map(|r| (k.clone(), r.name))).collect();
+pub fn erase_many(a: App, l: List, keys: Vec<String>) {
+    let list: Vec<(String, String)> = keys
+        .iter()
+        .filter(|k| !k.starts_with("g:"))
+        .filter_map(|k| {
+            // L'agent d'un Proxmox n'a pas de ligne à lui.
+            let name = l.row(k).map(|r| r.name).or_else(|| a.machine(k).map(|m| text_of(&m["name"])))?;
+            Some((k.clone(), name))
+        })
+        .collect();
     if list.is_empty() {
         return a.say(t("Une VM se supprime dans Proxmox, pas ici.", "A VM is deleted in Proxmox, not here."));
     }
@@ -592,9 +637,16 @@ fn erase_many(a: App, l: List, keys: Vec<String>) {
     } else {
         format!("{} {} machines ?", t("Retirer", "Remove"), list.len())
     };
-    let agent = list.iter().any(|x| !x.0.starts_with("i:"));
+    // L'agent d'un Proxmox part avec lui : c'est la même ligne.
+    let with: Vec<(String, String)> = a.view.with_untracked(|v| {
+        let its = arr(&v["integrations"]).filter(|i| list.iter().any(|x| x.0 == format!("i:{}", i["id"])));
+        its.flat_map(|i| hosts(v, i)).map(|m| (text_of(&m["id"]), text_of(&m["name"]))).collect()
+    });
+    let agent = !with.is_empty() || list.iter().any(|x| !x.0.starts_with("i:"));
     let history = free(|| RwSignal::new(false));
-    let names: Vec<String> = list.iter().map(|x| x.1.clone()).collect();
+    let names: Vec<String> = list.iter().chain(&with).map(|x| x.1.clone()).collect();
+    // L'agent d'abord : interrompu, il reste visible dans la ligne du Proxmox.
+    let list: Vec<(String, String)> = with.into_iter().chain(list).collect();
     erase(
         a,
         title,
@@ -635,6 +687,7 @@ fn edit_category(a: App, id: String) {
     let list: Vec<(&'static str, Value, RwSignal<bool>)> = free(|| {
         all("machines", "")
             .into_iter()
+            .filter(|(_, m)| host_line(&v, &text_of(&m["id"])).is_none())
             .chain(all("integrations", "i:"))
             .filter(|(_, m)| !ha.contains(&m["group_id"].to_string()))
             .map(|(p, m)| {
@@ -720,10 +773,11 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
         {move || i.with(|i| i.as_ref().is_some_and(|i| i["type"] == "opnsense" && i["active"] != 0)).then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { crate::home::pin(a, format!("opnsense:{}", i["id"]), text_of(&i["name"])) }>{t("Mettre sur l'accueil", "Put on home page")}</button> })}
         <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { edit_instance(a, Some(i), "") }>"Config"</button>
         <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let i = free(|| Memo::new(move |_| a.view.with(find))); panel(a, text_of(&x["name"]), move || view! { {move || i.with(|i| i.as_ref().map(instance))} }) }>{t("Tous les détails", "All details")}</button>
-        <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let s = series(std::slice::from_ref(&x), x["type"].as_str().unwrap_or("")); curves(a, text_of(&x["name"]), s) }>{t("Courbes", "Charts")}</button>
+        <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let s = series(std::slice::from_ref(&x), x["type"].as_str().unwrap_or("")); let more = a.view.with_untracked(|v| hosts(v, &x).into_iter().flat_map(crate::machine::extra).collect::<Vec<_>>()); curves(a, text_of(&x["name"]), s.into_iter().chain(more).collect()) }>{t("Courbes", "Charts")}</button>
         {pve.then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { power_key(a, &i) }>{t("Clé pour allumer et éteindre", "Key to turn on and off")}</button> })}
         <button type="button" class="danger" on:click=move |_| erase_many(a, l, vec![k2.clone()])>{t("Retirer", "Remove")}</button>
     }.into_any();
+    let agents = Memo::new(move |_| a.view.with(|v| find(v).map(|i| hosts(v, &i).iter().map(|m| text_of(&m["id"])).collect::<Vec<_>>()).unwrap_or_default()));
     view! {
         {drawer_head(l, k, go, more)}
         {move || i.with(|i| i.as_ref().map(|i| {
@@ -742,6 +796,7 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
                     {list("gateways").iter().map(|g| view! { <div class="recap-line wide2"><span>{text_of(&g["name"])}</span><span class="row tight">{if g["up"] == true { badge("good", t("en ligne", "online")) } else { badge("critical", t("hors ligne", "offline")) }}<span class="num small muted">{g["delay"].as_f64().map(|v| format!("{v:.1} ms"))}</span></span></div> }).collect_view()}</section>
             }
         }))}
+        {move || agents.get().into_iter().map(|m| crate::machine::inside(a, l, m)).collect_view()}
     }.into_any()
 }
 

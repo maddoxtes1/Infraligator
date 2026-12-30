@@ -89,7 +89,9 @@ impl Enrollments {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(id.into(), Pending { token: t.clone(), until: now() + 900, code: None, file: None, arm: None });
         let listen = if addr.contains(':') { format!("[{addr}]:{port}") } else { format!("{addr}:{port}") };
         let force = if b["reenroll"] == true { " --force" } else { "" };
-        let enroll = format!("enroll --token {t} --ca SHA256:{} --listen {listen} --from {dash_ip} --mode {mode}{force}", app.pki.ca_fingerprint());
+        // Le jeton passe par l'environnement : les arguments d'un programme sont
+        // visibles de tous les comptes de la machine.
+        let enroll = format!("enroll --ca SHA256:{} --listen {listen} --from {dash_ip} --mode {mode}{force}", app.pki.ca_fingerprint());
         let v4 = addr.parse::<Ipv4Addr>().ok().zip(dash_ip.parse::<Ipv4Addr>().ok());
         // Un ancien agent occupe déjà le port : on ne sait l'arrêter qu'avec systemd.
         let one = v4
@@ -98,7 +100,7 @@ impl Enrollments {
             .map(|((to, from), f)| {
                 let arm = std::fs::read(app.cfg.ui.with_file_name("infra-agent-aarch64")).ok();
                 let sha = |f: &Vec<u8>| hex(&sha256(f));
-                let c = install_command((to, port), from, &sha(&f), arm.as_ref().map(sha), &enroll, !force.is_empty());
+                let c = install_command((to, port), from, &sha(&f), arm.as_ref().map(sha), (&t, &enroll), !force.is_empty());
                 if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
                     p.file = Some(f.into());
                     p.arm = arm.map(Into::into);
@@ -106,7 +108,7 @@ impl Enrollments {
                 c
             });
         Ok(
-            json!({"command": format!("infra-agent {enroll}"), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, !force.is_empty()), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
+            json!({"command": format!("{FORGET}infra-agent {enroll} --token {t}"), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, !force.is_empty()), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
         )
     }
 
@@ -218,15 +220,19 @@ const HELLO: &[u8; 12] = b"INFRA-AGENT\n";
 /// Le même, d'une machine ARM 64 bits (Raspberry Pi…).
 const HELLO_ARM: &[u8; 12] = b"INFRA-ARM64\n";
 
+/// Début des commandes qui portent un jeton : la ligne sort tout de suite de
+/// l'historique du terminal, même si elle est interrompue ensuite.
+pub const FORGET: &str = "[ -z \"$BASH_VERSION\" ] || history -d -1 2>/dev/null; ";
+
 /// Attend le programme sur le port de l'agent, seulement depuis le dashboard, le
 /// vérifie, puis enrôle. Rien ne s'exécute si l'empreinte diffère. `perl` est
 /// toujours là sur Debian, contrairement à curl.
-fn install_command((to, port): (Ipv4Addr, i64), from: Ipv4Addr, sha: &str, arm: Option<String>, enroll: &str, replace: bool) -> String {
+fn install_command((to, port): (Ipv4Addr, i64), from: Ipv4Addr, sha: &str, arm: Option<String>, (token, enroll): (&str, &str), replace: bool) -> String {
     let stop = if replace { "systemctl stop infra-agent; " } else { "" };
     // Chaque type de processeur a son programme, donc son empreinte.
     let arm = arm.map(|a| format!("[ \"$(uname -m)\" != aarch64 ] || {{ h=INFRA-ARM64; s={a}; }}; ")).unwrap_or_default();
     format!(
-        "{stop}h=INFRA-AGENT; s={sha}; {arm}f=$(mktemp /root/infra-agent.XXXXXX) && perl -MIO::Socket::INET -e '$|=1;$SIG{{ALRM}}=sub{{die\"15 min\\n\"}};alarm 900;$s=IO::Socket::INET->new(Listen=>5,ReuseAddr=>1,LocalAddr=>\"{to}\",LocalPort=>{port}) or die \"port {port}: $!\\n\";print STDERR \"Infraligator...\\n\";do{{$c=$s->accept or die}}while $c->peerhost ne \"{from}\";syswrite $c,\"$ARGV[0]\\n\";binmode STDOUT;print $b while read $c,$b,65536' \"$h\" > \"$f\" && echo \"$s  $f\" | sha256sum -c - && chmod 700 \"$f\" && \"$f\" {enroll}; rm -f \"$f\""
+        "{FORGET}{stop}h=INFRA-AGENT; s={sha}; {arm}f=$(mktemp /root/infra-agent.XXXXXX) && perl -MIO::Socket::INET -e '$|=1;$SIG{{ALRM}}=sub{{die\"15 min\\n\"}};alarm 900;$s=IO::Socket::INET->new(Listen=>5,ReuseAddr=>1,LocalAddr=>\"{to}\",LocalPort=>{port}) or die \"port {port}: $!\\n\";print STDERR \"Infraligator...\\n\";do{{$c=$s->accept or die}}while $c->peerhost ne \"{from}\";syswrite $c,\"$ARGV[0]\\n\";binmode STDOUT;print $b while read $c,$b,65536' \"$h\" > \"$f\" && echo \"$s  $f\" | sha256sum -c - && chmod 700 \"$f\" && INFRA_TOKEN={token} \"$f\" {enroll}; rm -f \"$f\""
     )
 }
 
@@ -406,7 +412,7 @@ mod tests {
     fn each_processor_gets_its_own_program() {
         let at = ("192.0.2.2".parse().unwrap(), 8130);
         let say = |cpu: &str, arm: Option<&str>| {
-            let c = install_command(at, "192.0.2.1".parse().unwrap(), "aa", arm.map(Into::into), "enroll", false);
+            let c = install_command(at, "192.0.2.1".parse().unwrap(), "aa", arm.map(Into::into), ("jeton", "enroll"), false);
             let (head, _) = c.split_once("f=$(mktemp").unwrap();
             let o = std::process::Command::new("sh").args(["-c", &format!("uname() {{ echo {cpu}; }}; {head} echo $h $s")]).output().unwrap();
             String::from_utf8(o.stdout).unwrap().trim().to_owned()

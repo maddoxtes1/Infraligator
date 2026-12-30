@@ -42,9 +42,7 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
     }
     .into_any();
     // Ce qui ne bouge pas à chaque relevé : un détail déplié le reste.
-    let calm = Memo::new(move |_| {
-        m.with(|m| { let d = &m["live"]["data"]; json!({"apt": d["system"]["apt"], "reboot": d["system"]["reboot_required"], "os": d["system"]["os"], "kernel": d["system"]["kernel"], "health": {"clock": d["health"]["clock_ok"], "rw": d["health"]["actions_enabled"], "version": d["health"]["version"], "cert": d["health"]["cert_not_after"], "open": d["health"]["open_stacks"]}, "mounts": d["mounts"]["mounts"], "reach": d["mounts"]["reach"], "docker": d["stacks"]["docker_error"], "dead": crate::docker::off(m), "address": m["address"], "port": m["port"], "mode": m["mode"]}) })
-    });
+    let calm = Memo::new(move |_| m.with(calm_of));
     view! {
         {drawer_head(l, &id(), go, more)}
         {move || m.with(|m| (m["power"] == "mute").then(|| m["live"]["error"].as_str().map(|e| view! { <p class="note bad">{explain(e)}{m["live"]["last_ok"].as_i64().filter(|t| *t > 0).map(|x| format!(" · {} {}", t("dernières données :", "last data:"), when(&json!(x))))}</p> })))}
@@ -68,6 +66,38 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
         <section>{given}</section>
     }
     .into_any()
+}
+
+fn calm_of(m: &Value) -> Value {
+    let d = &m["live"]["data"];
+    json!({"apt": d["system"]["apt"], "reboot": d["system"]["reboot_required"], "os": d["system"]["os"], "kernel": d["system"]["kernel"], "health": {"clock": d["health"]["clock_ok"], "rw": d["health"]["actions_enabled"], "version": d["health"]["version"], "cert": d["health"]["cert_not_after"], "open": d["health"]["open_stacks"]}, "mounts": d["mounts"]["mounts"], "reach": d["mounts"]["reach"], "docker": d["stacks"]["docker_error"], "dead": crate::docker::off(m), "address": m["address"], "port": m["port"], "mode": m["mode"]})
+}
+
+/// L'agent d'un Proxmox, dans le panneau de ce Proxmox : ce que la clé ne donne pas.
+pub fn inside(a: App, l: List, id: String) -> AnyView {
+    let key = StoredValue::new(id);
+    let m = Memo::new(move |_| a.machine(&key.get_value()).unwrap_or_default());
+    let calm = Memo::new(move |_| m.with(calm_of));
+    let name = m.with_untracked(|m| text_of(&m["name"]));
+    let mute = Memo::new(move |_| m.with(|m| m["power"] == "mute"));
+    view! {
+        <section class="its-agent"><h3>{t("Son agent", "Its agent")}</h3><p class="small muted">{name.clone()}{t(" · lecture seule : ni action ni terminal", " · read-only: no action, no terminal")}</p>
+            {move || mute.get().then(|| m.with(|m| m["live"]["error"].as_str().map(|e| view! { <p class="note bad">{explain(e)}{m["live"]["last_ok"].as_i64().filter(|t| *t > 0).map(|x| format!(" · {} {}", t("dernières données :", "last data:"), when(&json!(x))))}</p> })))}
+            <div class:off=mute>{move || m.with(|m| m["live"]["data"]["system"]["disks"].as_array().into_iter().flatten().map(|k| {
+                let at = text_of(&k["mount"]);
+                used(if at == "/" { t("Disque du système", "System disk").to_owned() } else { at.clone() }, &k["used"], &k["size"], infra_proto::state::limit(&m["thresholds"], "*disk", &at, &Value::Null))
+            }).collect_view())}</div>
+            <div class="row"><button type="button" on:click=move |_| log(a, key.get_value(), name.clone())>{t("Journal de l'agent", "Agent log")}</button>
+                <button type="button" on:click=move |_| settings(a, key.get_value())>{t("Config de l'agent", "Agent settings")}</button>
+                <button type="button" class="danger" on:click=move |_| crate::pages::erase_many(a, l, vec![key.get_value()])>{t("Retirer l'agent", "Remove the agent")}</button></div></section>
+        {move || calm.with(|c| calm_view(a, key.get_value(), c))}
+    }
+    .into_any()
+}
+
+/// Ses courbes que la clé de Proxmox n'a pas déjà.
+pub fn extra(m: &Value) -> Vec<(String, String, &'static str)> {
+    charts(&text_of(&m["id"]), m).into_iter().filter(|c| c.1.contains(":disk:")).collect()
 }
 
 /// Mises à jour, entretien et identité d'une machine.
@@ -269,7 +299,7 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
             {field(t("Nom", "Name"), name, "text", "")}
             {(!on_pve).then(|| select(t("Machine virtuelle correspondante", "Matching virtual machine"), host, opts))}
             {guess.map(|(k, label, sure)| { let shown = k.clone(); view! { <p class="note" class:off=move || host.get() == shown>{if sure { t("Même adresse MAC : ", "Same MAC address: ") } else { t("Même nom : ", "Same name: ") }}<b>{label}</b>". "<button type="button" class="link" on:click=move |_| host.set(k.clone())>{t("Choisir celle-ci", "Pick this one")}</button></p> } })}
-            {select(t("Catégorie", "Category"), group, groups(a))}{(!on_pve).then(|| field(t("Port SSH", "SSH port"), port, "number", "22"))}
+            {(!on_pve).then(|| select(t("Catégorie", "Category"), group, groups(a)))}{(!on_pve).then(|| field(t("Port SSH", "SSH port"), port, "number", "22"))}
             {(!on_pve).then(|| view! { <h3>{t("Alertes de cette machine", "Alerts for this machine")}</h3>{limits.show()} })}<p></p>
             {button(t("Enregistrer", "Save"), "primary", move || async move {
                 let h = host.get_untracked();
@@ -320,7 +350,7 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
                     {button(t("Signer et envoyer", "Sign and send"), "", move || async move { let id = key.get_value(); send_file(a, id.clone(), "agentbin", "agent.update", &id, json!({"minisig": sig.get_untracked()})).await })}
                 }.into_any() } else { view! { <p class="muted small">{t("Cet agent se met à jour sur la machine : « infra-agent update FICHIER ».", "This agent is updated on the machine: \"infra-agent update FILE\".")}</p> }.into_any() }}
             </div>
-        }.into_any() } else if off { view! { <div class="card"><p>{t("Machine arrêtée : démarre-la pour changer les réglages gardés sur elle.", "Machine off: start it to change the settings kept on it.")}</p></div> }.into_any() } else { view! { <div class="card"><p>{t("Cette machine est en lecture seule. Pour autoriser les actions, mets « actions_enabled » à true dans /etc/infra-agent/config.json, sur la machine.", "This machine is read-only. To allow actions, set \"actions_enabled\" to true in /etc/infra-agent/config.json, on the machine.")}</p></div> }.into_any() }}
+        }.into_any() } else if off { view! { <div class="card"><p>{t("Machine arrêtée : démarre-la pour changer les réglages gardés sur elle.", "Machine off: start it to change the settings kept on it.")}</p></div> }.into_any() } else if on_pve { view! { <div class="card"><p>{t("Cet agent lit seulement. Aucune action ne peut y être autorisée, ni d'ici ni sur Proxmox.", "This agent only reads. No action can be allowed on it, neither from here nor on Proxmox.")}</p></div> }.into_any() } else { view! { <div class="card"><p>{t("Cette machine est en lecture seule. Pour autoriser les actions, mets « actions_enabled » à true dans /etc/infra-agent/config.json, sur la machine.", "This machine is read-only. To allow actions, set \"actions_enabled\" to true in /etc/infra-agent/config.json, on the machine.")}</p></div> }.into_any() }}
         <div class="card"><h2>{t("Clés autorisées à signer ici", "Keys allowed to sign here")}</h2>
             {move || keys().into_iter().map(|k| view! { <div class="row"><b>{text_of(&k["id"])}</b><span class="muted small">{word(&text_of(&k["max_level"]))}</span></div><code class="small">{text_of(&k["fingerprint"])}</code> }).collect_view()}
             <p class="small muted">{t("Cette liste vit sur la machine. Pour la changer : Réglages, Clés de signature.", "This list lives on the machine. To change it: Settings, Signing keys.")}</p>

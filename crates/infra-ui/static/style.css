@@ -257,3 +257,4 @@ label.check.gone>span:nth-of-type(1){flex:1;min-width:0;overflow-wrap:anywhere}l
 .device{max-width:44rem!important;width:100%}.device ol{padding-left:1.3em;margin:14px 0}.device li{margin:8px 0}.device h2{margin:22px 0 6px}.device pre{margin:8px 0}
 .apps-top{flex-wrap:nowrap;margin-bottom:8px}.apps-top select{width:auto}.apps.shelf{max-height:58vh;overflow:auto;margin:10px 0}.apps .ico{flex:none}
 @media(max-width:700px){.apps-top{flex-wrap:wrap}.apps.shelf{max-height:none}}
+.its-agent .row { margin-top: 12px; }

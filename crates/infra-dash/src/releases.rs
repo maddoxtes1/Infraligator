@@ -332,7 +332,8 @@ pub fn join_command(app: &App, port: i64, code: &str, force: bool) -> Option<Str
     let force = if force { " --force" } else { "" };
     let code = code.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "");
     Some(format!(
-        "f=$(mktemp) && curl -fsSL -o \"$f\" {u}/download/v{HERE}/agent.sh && echo \"{}  $f\" | sha256sum -c - && sh \"$f\" {code}{port}{force}; rm -f \"$f\"",
+        "{}f=$(mktemp) && curl -fsSL -o \"$f\" {u}/download/v{HERE}/agent.sh && echo \"{}  $f\" | sha256sum -c - && INFRA_CODE={code} sh \"$f\"{port}{force}; rm -f \"$f\"",
+        crate::agents::FORGET,
         f.sha256
     ))
 }

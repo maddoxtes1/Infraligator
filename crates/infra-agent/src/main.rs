@@ -36,6 +36,7 @@ const HELP: &str = "infra-agent — agent du dashboard d'infra
                        relie cette machine au dashboard (root)
   join CODE [--port N] [--force]
                        pareil, avec le code affiché par le dashboard (root)
+                       (jeton et code acceptés aussi par INFRA_TOKEN et INFRA_CODE)
   signers show         empreintes des clés autorisées à signer
   signers reset        oublie toutes les clés (root) ; il faut ensuite réenrôler
   sshd-setup USER      active le terminal web pour USER (root)
@@ -54,6 +55,10 @@ struct Cli(Vec<String>);
 impl Cli {
     fn opt(&self, name: &str) -> Option<&str> {
         self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).map(String::as_str)
+    }
+    /// Mieux vaut l'environnement : « ps » montre les arguments à tous les comptes.
+    fn secret(&self, name: &str, var: &str) -> Option<String> {
+        std::env::var(var).ok().or_else(|| self.opt(name).map(str::to_owned))
     }
     fn need(&self, name: &str) -> Result<&str, BoxError> {
         self.opt(name).ok_or_else(|| format!("{name} manquant").into())
@@ -116,7 +121,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
                 root()?;
             }
             enroll::run(enroll::Args {
-                token: cli.need("--token")?.into(),
+                token: cli.secret("--token", "INFRA_TOKEN").ok_or("--token manquant")?,
                 ca: cli.need("--ca")?.into(),
                 listen: cli.need("--listen")?.parse()?,
                 from: Some(cli.need("--from")?.parse()?),
@@ -129,14 +134,15 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
         }
         // Même commande partout : seul le code change. Tout le reste vient de la
         // connexion, une fois le code prouvé des deux côtés.
-        ("join", code) => {
+        ("join", _) => {
             root()?;
+            let code = std::env::var("INFRA_CODE").unwrap_or_else(|_| cli.arg(1).to_owned());
             let port = cli.opt("--port").map_or(Ok(8130), str::parse)?;
             let any = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
             // Sans IPv6 sur la machine, seulement IPv4.
             let listen = if std::net::TcpListener::bind(any).is_ok() { any } else { (std::net::Ipv4Addr::UNSPECIFIED, port).into() };
             enroll::run(enroll::Args {
-                token: infra_common::enroll::join_token(code).ok_or("code illisible : 16 signes, comme ABCD-EFGH-JKMN-PQRS")?,
+                token: infra_common::enroll::join_token(&code).ok_or("code illisible : 16 signes, comme ABCD-EFGH-JKMN-PQRS")?,
                 ca: String::new(),
                 listen,
                 from: None,
