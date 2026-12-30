@@ -93,7 +93,7 @@ Pas encore utilisé au quotidien. Essayé dans un labo fait pour ça, avec les t
 | Installation et connexion par adresse IP, dans Chrome et Firefox | Passkeys (clés virtuelles de Chrome) | Vraies passkeys (téléphone, Bitwarden, clé USB) |
 | Agent sur Debian 13 et Ubuntu 24.04 : ajout, Docker, apt, terminal, mise à jour, redémarrage. Plugin sur Unraid 7.4 : lecture et mise à jour | Mise à jour des dockers d'Unraid depuis le dashboard | SMART, Raspberry Pi |
 | Lecture d'un vrai Proxmox, d'un vrai OPNsense 26.7 et d'un vrai Unraid 7.4 | Démarrer, arrêter et redémarrer une VM par Proxmox ; OPNsense qui redémarre | Haute disponibilité (CARP) sur de vrais pare-feux |
-| Mise à jour d'image depuis un registre local | Alertes ntfy | Discord, courriel et notifications du navigateur vers un vrai service |
+| Mise à jour d'image depuis un registre local, alertes Discord et notifications du navigateur | Alertes ntfy | Alertes par courriel et sur un téléphone |
 | Entrées au hasard sur tout ce qui est lu avant de savoir qui parle (`fuzz/`) | | Audit indépendant, longue durée, grand nombre de machines |
 
 ## L'avenir du projet

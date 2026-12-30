@@ -59,6 +59,43 @@ Il vient d'Internet, et tout le monde peut y proposer une app. Le dashboard ne l
 - **Les « Extra Parameters » sont montrés, mais jamais appliqués.** Les plugins sont exclus.
 - **Ça ne dit pas si l'app est sûre.** Regarde qui la publie avant de signer.
 
+## Choix d'un dossier d'Unraid
+
+Pour remplir les cases d'un docker, l'agent peut montrer les dossiers d'Unraid.
+
+- **Il donne seulement des noms de dossiers, dans `/mnt`.** Jamais un fichier, un contenu, un dossier caché ni un lien symbolique.
+- **Il faut signer pour ouvrir les cases d'un docker.** Cette signature permet ensuite de lire ces noms pendant 30 minutes. Un dashboard piraté pourrait donc les lire pendant ce temps, sans rien changer.
+- **Un dossier est créé seulement par une action signée.** Comme avec la page Docker d'Unraid, tous les comptes de la machine peuvent y écrire.
+- **Une limite reste, comme avec la page d'Unraid.** Docker ouvre lui-même le dossier quand le docker démarre. Un autre docker déjà piraté, qui peut écrire juste au-dessus, pourrait à ce moment-là le remplacer par un lien vers un autre dossier.
+
+## Terminal d'un docker
+
+- **Il faut signer à chaque ouverture**, au niveau critique, avec une clé qui peut tout faire. L'accès ouvert ne sert qu'une fois et expire en 60 secondes.
+- **Il est refusé si le docker peut commander la machine** : docker privilégié, accès à Docker lui-même, à un dossier du système, aux processus de la machine ou à un appareil sensible. Cette liste ne peut pas tout prévoir.
+- **Il se ferme** après 15 minutes sans rien taper, et après 2 heures au plus. Le journal garde l'ouverture et la fermeture, jamais ce qui est tapé.
+
+## Terminal d'Unraid
+
+- **Il est fermé au départ.** On le permet seulement dans la page du plugin, sur Unraid, jamais à distance.
+- **Il faut signer à chaque ouverture**, puis taper le mot de passe root. Après 3 erreurs, il faut signer de nouveau.
+- **Un dashboard piraté pourrait lire ce mot de passe root** quand tu le tapes, et taper à ta place pendant que le terminal est ouvert. Ce mot de passe ouvre aussi la page d'Unraid. Si tu as un doute, change-le depuis Unraid.
+
+## SSH installé avec une machine
+
+C'est une case à cocher, pour que le terminal marche tout de suite.
+
+- **Aucun mot de passe et pas de root.** Seul le compte du terminal peut entrer, et seulement depuis l'adresse du dashboard. Ces règles sont écrites avant l'installation de SSH.
+- **Un serveur SSH déjà présent garde ses propres règles.** S'il accepte les mots de passe, il continue.
+
+## Versions en test et versions retirées
+
+- **Une version en test est marquée dans la liste signée.** Quelqu'un qui volerait le compte GitHub ne pourrait pas la faire passer pour une version vérifiée. Un dashboard normal la refuse. Un dashboard piraté pourrait l'accepter, mais elle reste signée par la clé du projet.
+- **Une version où une faille est trouvée est retirée** : elle n'est plus proposée, et ceux qui l'ont reçoivent une alerte. Un compte GitHub volé pourrait cacher un retrait que ton dashboard n'a pas encore vu.
+
+## Journal d'Unraid
+
+Unraid efface ses journaux à chaque redémarrage. La fin du journal d'audit est donc notée sur la clé USB, une fois par minute au plus. Un journal effacé sans redémarrage donne une alerte, sauf si quelqu'un déjà root sur Unraid change aussi cette note. Les lignes d'avant un redémarrage sont perdues, et une coupure de courant peut faire oublier la dernière minute.
+
 ## Mesures
 
 - Signature liée à la machine, à l'action, à la cible, aux paramètres, à un nombre unique et à 2 minutes. Une horloge non synchronisée fait refuser toute signature.
