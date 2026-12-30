@@ -2,6 +2,20 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.10.11",
+      "date": "2026-12-30",
+      "fr": [
+        "Première version publiée sur la page GitHub du projet. Le dashboard y trouve maintenant les nouvelles versions tout seul, et n'accepte que celles signées par la clé du projet.",
+        "Rien ne s'installe tout seul : c'est toujours toi qui cliques et qui signes.",
+        "Les licences de tous les composants sont jointes à chaque version."
+      ],
+      "en": [
+        "First version published on the project's GitHub page. The dashboard now finds new versions there by itself, and accepts only those signed with the project's key.",
+        "Nothing installs by itself: you still click and sign.",
+        "The licences of all components come with every version."
+      ]
+    },
+    {
       "version": "0.10.9",
       "date": "2026-12-30",
       "fr": [
