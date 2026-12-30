@@ -4,7 +4,7 @@
 # échouer la CI tant qu'elle n'est pas ajoutée ici et dans DEPENDENCIES.md.
 set -eu
 cd "$(dirname "$0")/.."
-allowed="base64 futures-util hyper hyper-util leptos ring rusqlite russh rustls serde serde_json tokio tokio-rustls tokio-tungstenite wasm-bindgen wasm-bindgen-futures"
+allowed="base64 futures-util hyper hyper-util leptos ring libc rusqlite russh rustls serde serde_json tokio tokio-rustls tokio-tungstenite wasm-bindgen wasm-bindgen-futures"
 used=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print("\n".join(sorted({d["name"] for p in json.load(sys.stdin)["packages"] for d in p["dependencies"] if not d.get("path")})))')
 for c in $used; do
   case " $allowed " in *" $c "*) ;; *) echo "dépendance hors liste : $c" >&2; exit 1 ;; esac

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 infra-common.workspace = true
 infra-proto = { workspace = true, features = ["verify"] }
+libc.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true

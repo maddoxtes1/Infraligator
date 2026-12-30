@@ -8,6 +8,7 @@ Liste fermée : `scripts/check-deps.sh` échoue si une autre crate apparaît. `c
 | `hyper`, `hyper-util` | agent, dashboard | HTTP/1.1 sans framework |
 | `rustls`, `tokio-rustls` | agent, dashboard | TLS et mTLS |
 | `ring` | partout sauf navigateur | Toute la cryptographie |
+| `libc` | agent | Constantes du système pour ouvrir un dossier sans suivre de lien (déjà là par `tokio`) |
 | `serde`, `serde_json` | partout | JSON |
 | `base64` | partout | base64url |
 | `rusqlite` | dashboard | SQLite, compilé dedans |

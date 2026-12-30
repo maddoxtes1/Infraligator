@@ -369,10 +369,8 @@ pub async fn wipe(cfg: &Config, chosen: &[Item]) -> (Vec<String>, String) {
                 let same = p.canonicalize().is_ok_and(|r| r == p) && !system(&p, cfg) && !mounted().iter().any(|m| m.starts_with(&p));
                 let r = if !same {
                     Err(std::io::Error::other("ce dossier a changé"))
-                } else if p.is_dir() {
-                    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(p)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)))
                 } else {
-                    std::fs::remove_file(p)
+                    tokio::task::spawn_blocking(move || crate::nolink::remove(&p)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)))
                 };
                 match r {
                     Ok(()) => out += &format!("{} effacé\n", i.name),

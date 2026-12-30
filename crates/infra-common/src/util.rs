@@ -53,9 +53,17 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// Écriture atomique : jamais de fichier à moitié écrit, et les droits sont
 /// posés dès la création.
 pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
+    write_atomic_as(path, data, mode, None)
+}
+
+/// La même, pour un propriétaire donné.
+pub fn write_atomic_as(path: &Path, data: &[u8], mode: u32, owner: Option<(u32, u32)>) -> std::io::Result<()> {
     let tmp = path.with_file_name(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("f"), nonce()));
     let r = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+        if let Some((u, g)) = owner {
+            std::os::unix::fs::fchown(&f, Some(u), Some(g))?;
+        }
         // Corrige l'umask. Un échec (FAT32 d'Unraid) est sans risque : les droits
         // de création sont toujours inférieurs ou égaux à `mode`.
         let _ = f.set_permissions(std::fs::Permissions::from_mode(mode));

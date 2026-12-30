@@ -17,6 +17,7 @@ infra-common = { path = "crates/infra-common", version = "0.10.8" }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+libc = "0.2"
 ring = { version = "0.17", default-features = false, features = ["std"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -12,6 +12,7 @@ mod exec;
 mod folders;
 mod install;
 mod mask;
+mod nolink;
 mod nonces;
 mod plugin;
 mod privileged;

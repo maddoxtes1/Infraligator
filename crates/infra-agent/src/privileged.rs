@@ -8,7 +8,7 @@ use crate::config::{Config, Mode, load_signers};
 use crate::erase::{self, Item};
 use crate::exec::{self, Output};
 use crate::mask::mask;
-use crate::{docker, install, recipe, stacks};
+use crate::{docker, install, nolink, recipe, stacks};
 use infra_common::http::BoxError;
 use infra_common::util::{mkdir, now, random, stamp, write_atomic};
 use infra_common::{info, release, warn};
@@ -230,8 +230,8 @@ async fn bump_stack(cfg: &Config, name: &str, p: &Value) -> Result<Done, BoxErro
     let new =
         bump(&old, from, to).ok_or("cette version n'est pas écrite telle quelle dans le compose (une variable, par exemple) : change-la dans sa Config")?;
     let write = |t: &str| {
-        write_atomic(&s.file, t.as_bytes(), m.permissions().mode() & 0o777)?;
-        std::os::unix::fs::chown(&s.file, Some(m.uid()), Some(m.gid()))
+        // Le propriétaire est posé avant que le fichier prenne sa place.
+        infra_common::util::write_atomic_as(&s.file, t.as_bytes(), m.permissions().mode() & 0o777, Some((m.uid(), m.gid())))
     };
     let when = stamp(now());
     let file = s.file.file_name().and_then(|f| f.to_str()).unwrap_or("compose.yml");
@@ -473,14 +473,13 @@ fn kept_value(l: &str) -> Option<(String, String)> {
 
 /// Garde une seule ancienne version de chaque fichier, lisible par root seul.
 fn tidy(files: &[PathBuf], keep: &str) {
-    use std::os::unix::fs::PermissionsExt;
     for f in files {
         let (Some(dir), Some(name)) = (f.parent(), f.file_name().and_then(|n| n.to_str())) else { continue };
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let n = e.file_name();
             let Some(when) = n.to_str().and_then(|n| n.strip_prefix(name)).and_then(|n| n.strip_prefix(".bak-")) else { continue };
             if when == keep {
-                let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(0o600));
+                let _ = nolink::restrict(&e.path(), 0o600);
             } else if when.bytes().all(|c| c.is_ascii_digit() || b"-T:Z".contains(&c)) {
                 let _ = std::fs::remove_file(e.path());
             }
@@ -618,13 +617,10 @@ async fn apply(cfg: &Config, name: &str, p: &Value, text: &str, plan: &Plan) -> 
     if fresh {
         // Les applis y écrivent des secrets : fermé aux autres comptes. Un
         // conteneur n'est pas gêné, Docker monte ses dossiers en root.
-        match install::group_id("infra-agent") {
-            Some(g) => {
-                mkdir(dir, 0o750)?;
-                std::os::unix::fs::chown(dir, None, Some(g))?;
-            }
-            None => mkdir(dir, 0o755)?,
-        }
+        let (up, last) = (dir.parent().ok_or("chemin")?, dir.file_name().ok_or("chemin")?);
+        std::fs::create_dir_all(up)?;
+        let g = install::group_id("infra-agent");
+        nolink::create(&up.canonicalize()?.join(last), if g.is_some() { 0o750 } else { 0o755 }, None, g)?;
     }
     let when = stamp(now());
     let files = [plan.file.clone(), dir.join(".env")];

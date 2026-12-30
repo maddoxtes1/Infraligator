@@ -3,9 +3,9 @@
 //! Les dossiers d'Unraid, pour choisir celui d'un docker. Seulement des noms de
 //! dossiers, seulement dans `/mnt` : jamais un fichier ni son contenu.
 use crate::compose_check::resolve;
+use crate::nolink;
 use infra_common::util::{nonce, now};
 use serde_json::{Value, json};
-use std::os::unix::fs::{PermissionsExt, lchown};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -54,9 +54,10 @@ pub fn list(top: &Path, at: &str) -> Result<Value, String> {
     if !p.is_dir() {
         return Err("ce n'est pas un dossier".into());
     }
-    let mut l: Vec<String> = std::fs::read_dir(&p)
+    let mut l: Vec<String> = nolink::open(&p)
+        .and_then(|d| std::fs::read_dir(nolink::inside(&d))?.collect::<Result<Vec<_>, _>>())
         .map_err(|e| e.to_string())?
-        .flatten()
+        .into_iter()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| plain(n))
@@ -94,11 +95,7 @@ pub fn make(top: &Path, l: &[String]) -> Result<Vec<PathBuf>, String> {
         let mut todo: Vec<&Path> = p.ancestors().take_while(|a| a.symlink_metadata().is_err()).collect();
         todo.reverse();
         for d in todo {
-            // `create_dir` refuse ce qui existe : on ne change que les droits d'un dossier neuf.
-            let r = std::fs::create_dir(d)
-                .and_then(|()| std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o777)))
-                .and_then(|()| lchown(d, Some(99), Some(100)));
-            if let Err(e) = r {
+            if let Err(e) = nolink::create(d, 0o777, Some(99), Some(100)) {
                 undo(&new);
                 return Err(format!("dossier {} impossible à créer : {e}", d.display()));
             }
@@ -111,7 +108,7 @@ pub fn make(top: &Path, l: &[String]) -> Result<Vec<PathBuf>, String> {
 /// Rien n'a été installé : les dossiers neufs repartent, s'ils sont restés vides.
 pub fn undo(new: &[PathBuf]) {
     for d in new.iter().rev() {
-        let _ = std::fs::remove_dir(d);
+        let _ = nolink::remove_empty(d);
     }
 }
 
