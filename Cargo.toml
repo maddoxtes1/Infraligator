@@ -4,7 +4,7 @@ members = ["crates/infra-proto", "crates/infra-common", "crates/infra-agent", "c
 default-members = ["crates/infra-proto", "crates/infra-common", "crates/infra-agent", "crates/infra-dash", "crates/infra-sign"]
 
 [workspace.package]
-version = "0.10.1101"
+version = "0.10.1102"
 edition = "2024"
 
 license = "Apache-2.0 AND LicenseRef-Commons-Clause"

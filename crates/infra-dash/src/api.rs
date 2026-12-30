@@ -1085,10 +1085,11 @@ impl Ctx<'_> {
             )?),
             ("DELETE", ["channels", i]) => {
                 let row = app.db.one("SELECT secret_ref FROM channels WHERE id=?1", [id(i)?])?.ok_or("not_found")?;
+                let done = hit(app.db.run("DELETE FROM channels WHERE id=?1", [id(i)?])?)?;
                 if let Some(r) = row["secret_ref"].as_str() {
                     app.secrets.delete(r);
                 }
-                hit(app.db.run("DELETE FROM channels WHERE id=?1", [id(i)?])?)
+                Ok(done)
             }
             ("POST", ["channels", i, "test"]) => {
                 let c = app.db.one("SELECT * FROM channels WHERE id=?1", [id(i)?])?.ok_or("not_found")?;

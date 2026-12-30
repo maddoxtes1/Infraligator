@@ -164,6 +164,15 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
     }
 }
 
+/// Une base vide (premier démarrage, ou perdue) ne prouve rien : on ne touche à rien.
+fn sweep(app: &App) -> Result<usize, BoxError> {
+    if app.db.one("SELECT 1 AS x FROM users", [])?.is_none() {
+        return Ok(0);
+    }
+    let l = app.db.all("SELECT secret_ref FROM channels UNION SELECT secret_ref FROM integration_instances", [])?;
+    app.secrets.sweep(&l.iter().filter_map(|r| r["secret_ref"].as_str().map(Into::into)).collect::<Vec<_>>())
+}
+
 async fn run(app: Shared) -> Result<(), BoxError> {
     if app.db.one("SELECT 1 AS x FROM users", [])?.is_none() {
         app.auth.arm("PREMIER DÉMARRAGE : code d'installation à saisir dans le navigateur");
@@ -179,6 +188,12 @@ async fn run(app: Shared) -> Result<(), BoxError> {
         None => None,
     };
     let l = infra_common::util::listen(app.cfg.listen).await?;
+    // Port obtenu : aucun autre dashboard n'est en train d'écrire un secret.
+    match sweep(&app) {
+        Ok(0) => {}
+        Ok(n) => info!("secrets orphelins effacés", "count": n),
+        Err(e) => warn!("secrets orphelins", "error": e.to_string()),
+    }
     info!("dashboard prêt", "listen": app.cfg.listen.to_string(), "tls": tls_cfg.is_some(), "version": env!("CARGO_PKG_VERSION"));
     // Lu par `install.sh --update` : sans ce fichier, l'ancienne version revient.
     infra_common::util::write_atomic(&app.cfg.data.join("ready"), env!("CARGO_PKG_VERSION").as_bytes(), 0o600)?;

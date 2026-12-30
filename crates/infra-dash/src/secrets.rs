@@ -55,4 +55,43 @@ impl Secrets {
             let _ = std::fs::remove_file(p);
         }
     }
+
+    /// Efface les secrets de canaux et d'intégrations que plus rien n'utilise
+    /// (arrêt entre deux écritures). Aucun autre secret n'est regardé.
+    pub fn sweep(&self, used: &[String]) -> Result<usize, BoxError> {
+        let mut n = 0;
+        for e in std::fs::read_dir(&self.dir)?.flatten() {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let Some(name) = file.strip_suffix(".enc").filter(|n| n.starts_with("chan-") || n.starts_with("inst-")) else { continue };
+            if !used.iter().any(|u| u == name.strip_suffix("-power").unwrap_or(name)) {
+                std::fs::remove_file(e.path())?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orphans_only() {
+        let d = std::env::temp_dir().join(format!("infra-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let s = Secrets::open(&d, None).unwrap();
+        for n in ["chan-a", "chan-b", "inst-a", "inst-a-power", "inst-b", "inst-b-power", "totp", "vapid.key", "backup.key"] {
+            s.put(n, b"x").unwrap();
+        }
+        assert_eq!(s.sweep(&["chan-a".into(), "inst-a".into()]).unwrap(), 3);
+        for n in ["chan-a", "inst-a", "inst-a-power", "totp", "vapid.key", "backup.key"] {
+            assert!(s.get(n).is_ok(), "{n}");
+        }
+        for n in ["chan-b", "inst-b", "inst-b-power"] {
+            assert!(s.get(n).is_err(), "{n}");
+        }
+        assert!(Secrets::open(&d, None).is_ok());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

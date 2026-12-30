@@ -2,6 +2,26 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.10.1102",
+      "date": "2026-12-30",
+      "fr": [
+        "Page Versions : « Impossible à vérifier » au lieu de « À jour » quand la liste des versions est refusée ou illisible, et d'où elle vient.",
+        "Page Mises à jour : la vérification automatique de chaque jour est écrite, avec sa date. Une machine qui ne peut pas vérifier ses paquets n'est plus dite « À jour ».",
+        "Terminal : les boutons de la fenêtre restent sur une seule ligne quand la connexion est fermée.",
+        "Sécurité : le terminal n'est plus proposé pour un docker qui voit tous les appareils USB, ni sur Unraid pour un docker qui en voit un seul.",
+        "Sécurité : si l'installation de SSH s'arrête à moitié, le serveur SSH est arrêté au lieu de rester avec ses réglages d'origine.",
+        "Sécurité : un secret de notification ou d'intégration que plus rien n'utilise est effacé au démarrage."
+      ],
+      "en": [
+        "Versions page: \"Cannot be checked\" instead of \"Up to date\" when the version list is refused or unreadable, and where it comes from.",
+        "Updates page: the automatic daily check is stated, with its date. A machine that cannot check its packages is no longer called \"Up to date\".",
+        "Terminal: the window buttons stay on a single line when the connection is closed.",
+        "Security: the terminal is no longer offered for a container that sees every USB device, nor on Unraid for a container that sees a single one.",
+        "Security: if the SSH installation stops halfway, the SSH server is stopped instead of keeping its default settings.",
+        "Security: a notification or integration secret that nothing uses any more is erased at startup."
+      ]
+    },
+    {
       "version": "0.10.1101",
       "date": "2026-12-30",
       "fr": [
