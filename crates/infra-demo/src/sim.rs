@@ -846,6 +846,14 @@ impl State {
                         m["live"]["data"]["stacks"]["stacks"] = json!([]);
                     }
                     m["live"]["data"]["health"]["agent"] = p["id"].clone();
+                    if m["mode"] == "proxmox" {
+                        m["live"]["data"]["system"]["hostname"] = json!("pve1");
+                        m["live"]["data"]["system"]["cores"] = json!([120, 64, 310, 45, 88, 702, 21, 150, 33, 97, 260, 41]);
+                        m["live"]["data"]["health"]["mode"] = json!("proxmox");
+                        m["live"]["data"]["health"]["actions_enabled"] = json!(false);
+                        m["live"]["data"]["health"]["remote_update"] = json!(false);
+                        (m["host_instance"], m["vmid"], m["group_id"]) = (Value::Null, Value::Null, Value::Null);
+                    }
                     l.push(m);
                 }
             }

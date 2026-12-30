@@ -2,6 +2,18 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.10.8",
+      "date": "2026-12-30",
+      "fr": [
+        "Un Proxmox se relie de deux façons : la clé API seule, ou la clé et un petit agent sur Proxmox, qui ajoute la charge de chaque cœur.",
+        "Cet agent lit seulement : aucune action, aucun terminal, aucune mise à jour à distance, même si le dashboard est piraté."
+      ],
+      "en": [
+        "A Proxmox connects in two ways: the API key alone, or the key and a small agent on Proxmox, which adds the load of each core.",
+        "That agent only reads: no action, no terminal, no remote update, even if the dashboard is hacked."
+      ]
+    },
+    {
       "version": "0.10.7",
       "date": "2026-12-30",
       "fr": [

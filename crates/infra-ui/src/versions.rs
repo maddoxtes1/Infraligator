@@ -51,6 +51,11 @@ fn lines(a: App, r: &Value) -> Vec<Line> {
                     f["version"].as_str().filter(|n| !cur.is_empty() && older(&cur, n)).map(|n| (n.to_owned(), text_of(&f["sha256"]), text_of(&f["minisig"])));
                 let why = if m["power"] != "on" {
                     Some(t("Machine éteinte ou injoignable", "Machine off or unreachable"))
+                } else if to.is_some() && m["mode"] == "proxmox" {
+                    Some(t(
+                        "Sur Proxmox, jamais à distance : refais « Ajouter l'agent » dans la config du Proxmox",
+                        "On Proxmox, never remotely: use \"Add the agent\" again in the Proxmox settings",
+                    ))
                 } else if to.is_some() && h["remote_update"] != true {
                     Some(t("À faire sur la machine : infra-agent update", "To do on the machine: infra-agent update"))
                 } else if to.is_some() && h["actions_enabled"] != true && h["update_readonly"] != true {

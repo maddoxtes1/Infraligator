@@ -30,7 +30,7 @@ use std::process::ExitCode;
 
 const HELP: &str = "infra-agent — agent du dashboard d'infra
 
-  enroll --token T --ca SHA256:… --listen IP:8130 --from IP [--mode debian|unraid|other] [--force]
+  enroll --token T --ca SHA256:… --listen IP:8130 --from IP [--mode debian|unraid|proxmox|other] [--force]
                        relie cette machine au dashboard (root)
   join CODE [--port N] [--force]
                        pareil, avec le code affiché par le dashboard (root)
@@ -83,6 +83,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
         Some("debian") => Mode::Debian,
         Some("unraid") => Mode::Unraid,
         Some("other") => Mode::Other,
+        Some("proxmox") => Mode::Proxmox,
         Some(_) => return Err("mode inconnu".into()),
     };
     let path = cli.opt("--config").map_or_else(|| install::etc_dir(mode).join("config.json"), PathBuf::from);
@@ -91,7 +92,11 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
         ("run", _) => server::run(&path).await,
         ("actions", _) => {
             root()?;
-            actions(&Config::load(&path)?, &path, &etc).await
+            let cfg = Config::load(&path)?;
+            if cfg.mode == Mode::Proxmox {
+                return Err("aucune action sur un hôte Proxmox".into());
+            }
+            actions(&cfg, &path, &etc).await
         }
         ("apt-refresh", _) => {
             root()?;

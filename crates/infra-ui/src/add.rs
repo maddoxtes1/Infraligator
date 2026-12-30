@@ -29,6 +29,8 @@ struct New {
     code: RwSignal<Option<String>>,
     err: RwSignal<Option<String>>,
     seen: RwSignal<&'static str>,
+    /// L'agent va sur ce Proxmox.
+    pve: RwSignal<Option<i64>>,
     /// (code seul, adresse du plugin Unraid une fois publié)
     plug: RwSignal<(String, Option<String>)>,
 }
@@ -45,6 +47,7 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             port: s("8130"),
             again: RwSignal::new(false),
             vm: RwSignal::new(None),
+            pve: RwSignal::new(None),
             cmd: RwSignal::new(None),
             code: RwSignal::new(None),
             err: RwSignal::new(None),
@@ -68,6 +71,42 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
                 <div class="tpl-head">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
                 <div class="tabs">{[("new", t("Par son adresse", "By its address")), ("pve", t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || kind.get() == k on:click=move |_| kind.set(k)>{n}</button> }).collect_view()}</div>
                 {move || if kind.get() == "pve" && n.cmd.with(Option::is_none) { guests(a).into_any() } else { steps(a, n).into_any() }}
+            }
+        });
+    });
+}
+
+/// L'agent en lecture seule sur un hôte Proxmox, à côté de sa clé API.
+pub fn on_proxmox(a: App, i: &Value) {
+    let old = a.view.with_untracked(|v| arr(&v["machines"]).find(|m| m["mode"] == "proxmox" && m["host_instance"] == i["id"]).cloned());
+    let host = text_of(&i["config"]["url"]);
+    let host = host.split("://").last().unwrap_or("").split('/').next().unwrap_or("");
+    let host = host.rsplit_once(':').map_or(host, |x| x.0).trim_matches(['[', ']']).to_owned();
+    free(|| {
+        let s = |v: String| RwSignal::new(v);
+        let known = |k: &str| old.as_ref().map(|m| text_of(&m[k]));
+        let name = known("name").unwrap_or_else(|| format!("{} (agent)", text_of(&i["name"])));
+        let n = New {
+            id: s(known("id").unwrap_or_else(|| slug(&name))),
+            name: s(name),
+            // L'agent veut une adresse IP, pas un nom.
+            addr: s(known("address").unwrap_or_else(|| if host.parse::<std::net::IpAddr>().is_ok() { host } else { String::new() })),
+            mode: s("proxmox".into()),
+            port: s(known("port").unwrap_or_else(|| "8130".into())),
+            again: RwSignal::new(old.is_some()),
+            vm: RwSignal::new(None),
+            pve: RwSignal::new(i["id"].as_i64()),
+            cmd: RwSignal::new(None),
+            code: RwSignal::new(None),
+            err: RwSignal::new(None),
+            seen: RwSignal::new("absent"),
+            plug: RwSignal::new(Default::default()),
+        };
+        open_modal(a, move || {
+            view! {
+                <div class="tpl-head">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
+                <p class="note">{t("Il lit seulement la charge, la mémoire et les disques de ce serveur. Aucune action ni aucun terminal n'est possible par lui, même si le dashboard est piraté.", "It only reads this server's load, memory and disks. No action and no terminal is possible through it, even if the dashboard is hacked.")}</p>
+                {steps(a, n)}
             }
         });
     });
@@ -162,7 +201,7 @@ fn steps(a: App, n: New) -> impl IntoView {
             {field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
             {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}
             <p class="small muted">{t("Celle que le serveur du dashboard peut joindre.", "The one the dashboard's server can reach.")}</p>
-            {select("Type", n.mode, vec![("debian".into(), t("Linux avec Docker (Debian)", "Linux with Docker (Debian)").into()), ("unraid".into(), "Unraid".into()), ("other".into(), t("Autre Linux", "Other Linux").into())])}
+            {n.pve.get_untracked().is_none().then(|| select("Type", n.mode, vec![("debian".into(), t("Linux avec Docker (Debian)", "Linux with Docker (Debian)").into()), ("unraid".into(), "Unraid".into()), ("other".into(), t("Autre Linux", "Other Linux").into())]))}
             <details><summary>{t("Options avancées", "Advanced options")}</summary>
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
@@ -196,7 +235,7 @@ fn steps(a: App, n: New) -> impl IntoView {
                     {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; a.close(); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
                     {button(t("Ils sont identiques", "They match"), "primary", move || confirm(a, n))}
                 </div> }.into_any())}</section>
-            <details><summary>{t("Terminal dans le dashboard (option)", "Terminal in the dashboard (optional)")}</summary><p class="small">{t("Une fois la machine reliée, lance ceci dessus, en root, avec ton compte normal :", "Once the machine is connected, run this on it, as root, with your normal account:")}</p><pre>"infra-agent sshd-setup UTILISATEUR"</pre></details>
+            {n.pve.get_untracked().is_none().then(|| view! { <details><summary>{t("Terminal dans le dashboard (option)", "Terminal in the dashboard (optional)")}</summary><p class="small">{t("Une fois la machine reliée, lance ceci dessus, en root, avec ton compte normal :", "Once the machine is connected, run this on it, as root, with your normal account:")}</p><pre>"infra-agent sshd-setup UTILISATEUR"</pre></details> })}
         </div></div>
         <div class="tpl-foot"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button></div>
     }
@@ -272,6 +311,10 @@ fn js_gone() -> bool {
 async fn confirm(a: App, n: New) -> Res<()> {
     let id = n.id.get_untracked();
     a.config("POST", &format!("/api/machines/{id}/confirm"), json!({"ok": true})).await?;
+    if let Some(i) = n.pve.get_untracked() {
+        let b = json!({"name": n.name.get_untracked(), "ssh_port": 22, "thresholds": {}, "host_instance": i, "vmid": null, "group_id": null});
+        a.config("PATCH", &format!("/api/machines/{id}"), b).await?;
+    }
     // Reliée à sa VM : le dashboard pourra l'allumer et l'éteindre.
     if let Some((i, vm, _)) = n.vm.get_untracked().filter(|_| !n.again.get_untracked()) {
         let b = json!({"name": n.name.get_untracked(), "ssh_port": 22, "thresholds": {}, "host_instance": i, "vmid": vm, "group_id": null});

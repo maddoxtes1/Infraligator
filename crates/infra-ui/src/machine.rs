@@ -28,9 +28,10 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
     let power = Memo::new(move |_| m.with(|m| text_of(&m["power"])));
     let off = Memo::new(move |_| power.with(|p| p == "off"));
     let unraid_on = v["mode"] == "unraid";
+    let host_on = v["mode"] == "proxmox";
     let more = view! {
         {move || (!off.get()).then(|| { let (n0, n1, n2) = (n1.clone(), n1.clone(), n2.clone()); view! {
-            <button type="button" on:click=move |_| crate::term::open(a, id())>"Terminal"</button>
+            {(!host_on).then(|| view! { <button type="button" on:click=move |_| crate::term::open(a, id())>"Terminal"</button> })}
             {move || m.with(|m| crate::docker::off(m).is_none()).then(|| view! { <a class="btn" href=format!("/docker/{}", id())>{t("Voir ses dockers", "See its containers")}</a> })}
             <button type="button" on:click=move |_| curves(a, n0.clone(), charts(&id(), &m.get_untracked()))>{t("Courbes", "Charts")}</button>
             <button type="button" on:click=move |_| log(a, id(), n2.clone())>{t("Journal", "Log")}</button>
@@ -243,6 +244,7 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
     };
     let keys = move || m.with(|m| m["live"]["data"]["health"]["signers"].as_array().cloned().unwrap_or_default());
     let unraid = v["mode"] == "unraid";
+    let on_pve = v["mode"] == "proxmox";
     let (smart, audit) = (s(c["smart_ids"].as_array().into_iter().flatten().map(text_of).collect::<Vec<_>>().join(" ")), s(text_of(&c["audit_max_mb"])));
     // Une machine avec un agent plus ancien ne connaît pas ces deux réglages.
     let recent = c["audit_max_mb"].is_number();
@@ -265,13 +267,15 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
         <div class="grid wide">
         <div class="card"><h2>{t("Dans le dashboard", "In the dashboard")}</h2>
             {field(t("Nom", "Name"), name, "text", "")}
-            {select(t("Machine virtuelle correspondante", "Matching virtual machine"), host, opts)}
+            {(!on_pve).then(|| select(t("Machine virtuelle correspondante", "Matching virtual machine"), host, opts))}
             {guess.map(|(k, label, sure)| { let shown = k.clone(); view! { <p class="note" class:off=move || host.get() == shown>{if sure { t("Même adresse MAC : ", "Same MAC address: ") } else { t("Même nom : ", "Same name: ") }}<b>{label}</b>". "<button type="button" class="link" on:click=move |_| host.set(k.clone())>{t("Choisir celle-ci", "Pick this one")}</button></p> } })}
-            {select(t("Catégorie", "Category"), group, groups(a))}{field(t("Port SSH", "SSH port"), port, "number", "22")}
-            <h3>{t("Alertes de cette machine", "Alerts for this machine")}</h3>{limits.show()}<p></p>
+            {select(t("Catégorie", "Category"), group, groups(a))}{(!on_pve).then(|| field(t("Port SSH", "SSH port"), port, "number", "22"))}
+            {(!on_pve).then(|| view! { <h3>{t("Alertes de cette machine", "Alerts for this machine")}</h3>{limits.show()} })}<p></p>
             {button(t("Enregistrer", "Save"), "primary", move || async move {
                 let h = host.get_untracked();
                 let (hi, vm) = h.split_once('/').map_or((None, None), |(x, y)| (x.parse::<i64>().ok(), y.parse::<i64>().ok()));
+                // Un agent de Proxmox reste lié à son Proxmox.
+                let hi = if on_pve { m.with_untracked(|m| m["host_instance"].as_i64()) } else { hi };
                 a.config("PATCH", &format!("/api/machines/{}", key.get_value()), json!({"name": name.get_untracked(), "ssh_port": port.get_untracked().parse::<i64>().unwrap_or(0), "thresholds": limits.read()?, "host_instance": hi, "vmid": vm, "group_id": group.get_untracked().parse::<i64>().ok()})).await?;
                 a.say(t("Enregistré", "Saved"));
                 Ok(())

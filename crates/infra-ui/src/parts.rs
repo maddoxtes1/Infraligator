@@ -100,7 +100,8 @@ fn percent(p: Option<f64>, series: String) -> Stat {
 
 fn machines(v: &Value) -> Vec<Item> {
     let mut out = Vec::new();
-    for m in arr(&v["machines"]).filter(|m| m["state"] == "active") {
+    // Un hôte Proxmox est montré par sa clé, pas une seconde fois par son agent.
+    for m in arr(&v["machines"]).filter(|m| m["state"] == "active" && m["mode"] != "proxmox") {
         let id = text_of(&m["id"]);
         let p = m["power"].as_str().unwrap_or("wait");
         let up = p == "on";
@@ -183,7 +184,8 @@ pub fn store_limit(i: &Value, s: &Value) -> f64 {
 
 fn disks(v: &Value) -> Vec<Item> {
     let mut out = Vec::new();
-    for m in arr(&v["machines"]).filter(|m| m["state"] == "active") {
+    // Un hôte Proxmox est montré par sa clé, pas une seconde fois par son agent.
+    for m in arr(&v["machines"]).filter(|m| m["state"] == "active" && m["mode"] != "proxmox") {
         let (id, name, d) = (text_of(&m["id"]), text_of(&m["name"]), &m["live"]["data"]);
         let up = m["power"] == "on";
         for k in arr(&d["system"]["disks"]) {

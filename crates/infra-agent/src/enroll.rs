@@ -61,13 +61,17 @@ pub async fn run(a: Args) -> Result<(), BoxError> {
     if a.token.len() < 40 || (a.from.is_some() && a.listen.ip().is_unspecified()) {
         return Err("jeton ou adresse d'écoute invalide".into());
     }
+    // Un Proxmox ne reçoit jamais l'agent qui peut agir.
+    if a.system && install::detect() == Mode::Proxmox && a.mode != Mode::Proxmox {
+        return Err("ici c'est un Proxmox : dans le dashboard, ouvre la « Config » de ce Proxmox, puis « Ajouter l'agent »".into());
+    }
     let ca_fp = a.ca.trim_start_matches("SHA256:").to_ascii_lowercase();
     if ca_fp.len() != 64 && a.from.is_some() {
         return Err("empreinte de CA invalide".into());
     }
     if a.system {
         install::install(a.mode).await?;
-        if a.mode == Mode::Debian {
+        if matches!(a.mode, Mode::Debian | Mode::Proxmox) {
             // Libère le port si un ancien agent tourne encore (--force).
             crate::exec::run("systemctl", &["stop", "infra-agent.service"], 30).await;
         } else if a.mode == Mode::Unraid {
@@ -243,7 +247,7 @@ impl Session {
             listen,
             allowed_ips: vec![from],
             // Unraid : lecture seule au départ, à changer localement.
-            actions_enabled: self.a.mode != Mode::Unraid,
+            actions_enabled: !matches!(self.a.mode, Mode::Unraid | Mode::Proxmox),
             tunable: old.map_or_else(Tunable::default, |o| o.tunable),
             ..serde_json::from_value(json!({"agent_id": id, "mode": self.a.mode, "listen": listen, "allowed_ips": [from], "actions_enabled": false}))?
         };
@@ -260,7 +264,7 @@ impl Session {
         }
         write_atomic(&self.a.etc.join("signers.json"), &serde_json::to_vec_pretty(&signers)?, 0o644)?;
         cfg.save(&self.a.etc.join("config.json"))?;
-        if self.a.system && self.a.mode == Mode::Debian {
+        if self.a.system && matches!(self.a.mode, Mode::Debian | Mode::Proxmox) {
             install::own_tls(&self.a.etc)?;
         }
         let code = pair_code(&ca_fp, p["client_fp"].as_str().unwrap_or(""), &x509::fingerprint(&cert));

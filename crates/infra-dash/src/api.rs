@@ -1256,7 +1256,7 @@ impl Ctx<'_> {
         let may = |m: &Value| k.granted(m["id"].as_str().unwrap_or(""), right);
         // Une machine dont la VM n'est pas reconnue pourrait être n'importe
         // laquelle : si elle a une règle plus stricte, c'est elle qui compte.
-        let unknown = all.iter().filter(|m| !m["at"].is_string()).all(|m| may(m));
+        let unknown = all.iter().filter(|m| !m["at"].is_string() && m["mode"] != "proxmox").all(|m| may(m));
         let ok = guests.iter().all(|g| {
             let at = format!("{instance}/{}", g["vmid"]);
             all.iter().find(|m| m["at"] == at.as_str()).map_or_else(|| unknown && k.granted(rights::ANY, right), |m| may(m))

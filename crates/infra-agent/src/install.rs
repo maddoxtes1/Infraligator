@@ -23,12 +23,25 @@ const GO_END: &str = "# <<< infra-agent <<<";
 pub fn detect() -> Mode {
     if Path::new("/etc/unraid-version").exists() {
         Mode::Unraid
+    } else if Path::new("/usr/bin/pveversion").exists() && Path::new("/run/systemd/system").exists() {
+        Mode::Proxmox
     } else if Path::new("/run/systemd/system").exists() && Path::new("/usr/bin/apt-get").exists() {
         Mode::Debian
     } else {
         Mode::Other
     }
 }
+
+/// Les unités à poser. Sur Proxmox, seulement le service réseau, sans droits : pas
+/// de partie root, donc aucune action possible.
+fn units(mode: Mode) -> &'static [(&'static str, &'static str)] {
+    if mode == Mode::Proxmox { &UNITS[..1] } else { UNITS }
+}
+
+/// En plus sur Proxmox : ni les réglages et clés du cluster, ni les disques des
+/// VM, ni les autres programmes. Et peu de ressources, quoi qu'il arrive.
+const PVE_LIMITS: &str =
+    "ProtectProc=invisible\nInaccessiblePaths=-/etc/pve -/var/lib/vz -/var/lib/pve-cluster -/etc/ssh\nMemoryMax=128M\nCPUQuota=25%\nTasksMax=64";
 
 pub fn etc_dir(mode: Mode) -> PathBuf {
     if mode == Mode::Unraid { "/boot/config/infra-agent".into() } else { "/etc/infra-agent".into() }
@@ -76,13 +89,19 @@ pub async fn install(mode: Mode) -> Result<(), BoxError> {
         Mode::Unraid => {
             crate::plugin::persist()?;
         }
-        Mode::Debian => {
+        Mode::Debian | Mode::Proxmox => {
             if group_id("infra-agent").is_none() {
                 must("useradd", &["--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "infra-agent"])
                     .await?;
             }
-            let docker = if group_id("docker").is_some() { "SupplementaryGroups=docker" } else { "" };
-            for (n, t) in UNITS {
+            let docker = if mode == Mode::Proxmox {
+                PVE_LIMITS
+            } else if group_id("docker").is_some() {
+                "SupplementaryGroups=docker"
+            } else {
+                ""
+            };
+            for (n, t) in units(mode) {
                 write_atomic(&Path::new(UNIT_DIR).join(n), t.replace("@DOCKER@", docker).as_bytes(), 0o644)?;
             }
             must("systemctl", &["daemon-reload"]).await?;
@@ -139,6 +158,10 @@ pub async fn start(mode: Mode) -> Result<(), BoxError> {
             must("systemctl", &["enable", "infra-agent.service", "infra-agent-action.path", "infra-agent-apt.timer"]).await?;
             must("systemctl", &["restart", "infra-agent.service", "infra-agent-action.path", "infra-agent-apt.timer"]).await
         }
+        Mode::Proxmox => {
+            must("systemctl", &["enable", "infra-agent.service"]).await?;
+            must("systemctl", &["restart", "infra-agent.service"]).await
+        }
         Mode::Unraid => {
             // Ne jamais relancer « go » : il redémarre aussi le site d'Unraid.
             crate::plugin::start().await
@@ -187,6 +210,9 @@ pub async fn uninstall(mode: Mode, by_unraid: bool) -> Result<(), BoxError> {
 /// Branche `sshd` sur l'agent pour un seul utilisateur, depuis le dashboard
 /// seulement. La configuration est testée, et retirée si elle est refusée.
 pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<(), BoxError> {
+    if cfg.mode == Mode::Proxmox {
+        return Err("pas de terminal web vers un hôte Proxmox".into());
+    }
     let mut c = cfg.clone();
     c.tunable.ssh_user = Some(user.to_owned());
     c.check()?;
@@ -215,6 +241,14 @@ pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_as_root_on_proxmox() {
+        let l = units(Mode::Proxmox);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].0, "infra-agent.service");
+        assert!(l[0].1.contains("User=infra-agent") && l[0].1.contains("CapabilityBoundingSet=\n"));
+    }
 
     #[test]
     fn go_file_block() {

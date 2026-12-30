@@ -83,7 +83,7 @@ pub fn sources(v: &Value) -> Vec<Source> {
             });
         }
     }
-    for m in arr(&v["machines"]).filter(|m| m["state"] == "active") {
+    for m in arr(&v["machines"]).filter(|m| m["state"] == "active" && m["mode"] != "proxmox") {
         let sort = if m["mode"] == "unraid" { Sort::Unraid } else { Sort::Linux };
         out.push(Source { id: format!("agent:{}", text_of(&m["id"])), sort, name: text_of(&m["name"]), on: String::new(), down: word(m) });
     }
@@ -449,7 +449,7 @@ fn one_box(c: &docker::Container) -> Vec<Fact> {
 }
 
 /// Chaque cœur, avec son graphique.
-fn cores(l: &Value, at: &str) -> Option<Fact> {
+fn each_core(l: &Value, at: &str) -> Option<Fact> {
     let rows: Vec<Row> = arr(l)
         .enumerate()
         .map(|(i, c)| Row {
@@ -505,6 +505,12 @@ fn box_cols() -> Vec<(&'static str, &'static str)> {
         ("image", "Image"),
         ("machine", "Machine"),
     ]
+}
+
+/// L'agent posé sur ce nœud, s'il y en a un et qu'il répond.
+fn host_agent<'a>(v: &'a Value, i: &Value, node: &str) -> Option<&'a Value> {
+    let name = |m: &Value| m["live"]["data"]["system"]["hostname"].as_str().unwrap_or("").split('.').next().unwrap_or("").to_owned();
+    arr(&v["machines"]).find(|m| m["mode"] == "proxmox" && m["host_instance"] == i["id"] && m["live"]["ok"] == true && name(m) == node)
 }
 
 fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
@@ -621,7 +627,10 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
         })
         .collect();
     let version = text_of(&d["pveversion"]);
-    vec![
+    // Proxmox ne donne à distance que le total : chaque cœur vient de son agent.
+    let by_core =
+        host_agent(v, i, &text_of(&n["node"])).and_then(|m| each_core(&m["live"]["data"]["system"]["cores"], &format!("agent:{}:", text_of(&m["id"]))));
+    let mut l = vec![
         used_cpu(&n["cpu"], cores, format!("{at}cpu")),
         full("mem", t("Mémoire", "Memory"), &n["mem"], &n["maxmem"], bytes, format!("{at}mem"), 95.0),
         fact(
@@ -685,7 +694,9 @@ fn proxmox(v: &Value, i: &Value, n: &Value) -> Vec<Fact> {
             disks,
         ),
         list("tasks", t("Dernières tâches", "Latest tasks"), &[("at", t("Quand", "When")), ("for", t("Durée", "Duration")), ("who", t("Par", "By"))], 1, tasks),
-    ]
+    ];
+    l.extend(by_core);
+    l
 }
 
 /// Une VM sans agent : ce que Proxmox en sait.
@@ -935,7 +946,7 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
             over: 95.0,
         },
     ));
-    l.extend(cores(&s["cores"], &at));
+    l.extend(each_core(&s["cores"], &at));
     l.push(full("mem", t("Mémoire", "Memory"), &taken.into(), &s["mem_total"], bytes, format!("{at}mem"), 95.0));
     l.push(load(&s["load"], format!("{at}load")));
     if s["swap_total"].as_f64().unwrap_or(0.0) > 0.0 {
@@ -1366,7 +1377,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                 .collect(),
         ));
     }
-    l.extend(cores(&s["cores"], at));
+    l.extend(each_core(&s["cores"], at));
     l.push(full("flash", t("Clé USB d'Unraid", "Unraid flash drive"), &s["flash"]["used"], &s["flash"]["size"], size, String::new(), 90.0));
     l.push(full("log", t("Journal", "Log"), &s["log"]["used"], &s["log"]["size"], bytes, String::new(), 80.0));
     if s["docker"].is_object() {
@@ -1432,7 +1443,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
         series: None,
     }));
     let machines = arr(&v["machines"])
-        .filter(|m| m["state"] == "active")
+        .filter(|m| m["state"] == "active" && m["mode"] != "proxmox")
         .map(|m| {
             let p = m["power"].as_str().unwrap_or("wait");
             let s = if p == "on" { &m["live"]["data"]["system"] } else { &Value::Null };
@@ -1937,6 +1948,14 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                     ("version", Text, 0, 8, 12, 1),
                     ("up", Text, 0, 9, 12, 1),
                 ],
+            ),
+            kit(t("Cœurs du processeur", "CPU cores"), t("Un par un", "One by one"), 4, 1, &[("cores", Bars, 0, 0, 8, 8)]),
+            kit(
+                t("Graphique de chaque cœur", "Chart of each core"),
+                t("Un petit graphique par cœur", "One small chart per core"),
+                6,
+                0,
+                &[("cores", Chart, 0, 0, 12, 8)],
             ),
             Kit {
                 cols: &[("vms", &["cpu"])],

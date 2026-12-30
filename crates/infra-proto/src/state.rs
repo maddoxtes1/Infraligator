@@ -49,6 +49,10 @@ fn all(v: &mut Value) -> impl Iterator<Item = &mut Value> {
 
 /// VM Proxmox probable, `INSTANCE/VMID` : même adresse MAC (`true`), sinon même nom.
 pub fn guess(m: &Value, integrations: &Value) -> Option<(String, String, bool)> {
+    // L'agent d'un hôte Proxmox : ce n'est pas une VM.
+    if m["mode"] == "proxmox" {
+        return None;
+    }
     let sys = &m["live"]["data"]["system"];
     let macs: Vec<&str> = list(&sys["macs"]).filter_map(Value::as_str).collect();
     let name = sys["hostname"].as_str().unwrap_or("").to_lowercase();

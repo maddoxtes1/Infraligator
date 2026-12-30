@@ -148,5 +148,8 @@ pub fn for_machine(mode: &str, os: &str) -> String {
     if mode == "unraid" {
         return "l:unraid".into();
     }
+    if mode == "proxmox" {
+        return "l:proxmox".into();
+    }
     known.iter().find(|k| os.contains(k.0)).map_or_else(|| drawn("server"), |k| format!("l:{}", k.1))
 }

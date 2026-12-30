@@ -164,6 +164,12 @@ impl Agent {
     async fn handle(self: Arc<Self>, req: Request<Incoming>) -> Reply {
         let path = req.uri().path().to_owned();
         let segs: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        // Un Proxmox ne donne que ses propres chiffres. Tout le reste s'arrête ici,
+        // signé ou non, sauf le renouvellement de son certificat.
+        let calm = matches!(segs.as_slice(), ["v1", "health" | "system" | "audit"] | ["v1", "cert", "begin" | "finish"]);
+        if self.config().mode == Mode::Proxmox && !calm {
+            return err(StatusCode::FORBIDDEN, "hôte Proxmox : lecture seule, pour toujours");
+        }
         match (req.method(), segs.as_slice()) {
             (&Method::POST, ["v1", "action"]) => match read_body(req.into_body(), MAX_REQUEST).await {
                 Ok(b) => match serde_json::from_slice::<Envelope>(&b) {

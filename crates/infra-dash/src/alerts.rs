@@ -143,7 +143,8 @@ fn agent(e: &mut Eval, m: &Value, d: &Map<String, Value>, r: &Value, mem: &mut M
             );
         }
     };
-    for k in arr(&sys["disks"]) {
+    // Le disque d'un Proxmox est déjà surveillé par sa clé, avec son propre seuil.
+    for k in arr(&sys["disks"]).filter(|_| m["mode"] != "proxmox") {
         full(e, s(&k["mount"]), &k["used"], &k["size"]);
     }
     if sys["clock"] == "unsynced" {

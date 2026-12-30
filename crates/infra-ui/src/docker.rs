@@ -63,6 +63,9 @@ pub fn all(v: &Value) -> Vec<Container> {
 
 /// Docker désactivé par choix, ou absent. Une panne n'en fait pas partie.
 pub fn off(m: &Value) -> Option<&'static str> {
+    if m["mode"] == "proxmox" {
+        return Some(t("Pas de Docker sur un hôte Proxmox", "No Docker on a Proxmox host"));
+    }
     match m["live"]["data"]["stacks"]["docker"].as_str() {
         Some("off") => Some(t("Docker désactivé sur cette machine", "Docker is disabled on this machine")),
         Some("absent") => Some(t("Pas de Docker sur cette machine", "No Docker on this machine")),

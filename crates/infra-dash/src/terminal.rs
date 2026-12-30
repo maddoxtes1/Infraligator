@@ -89,6 +89,9 @@ impl Terminals {
 pub async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxError> {
     let p = app.terminals.take(id, session).ok_or("expired")?;
     let m = crate::agents::machine(app, &p.machine)?;
+    if m["mode"] == "proxmox" {
+        return Err("pas de terminal vers un hôte Proxmox".into());
+    }
     let (addr, port) = (m["address"].as_str().unwrap_or("").to_owned(), u16::try_from(m["ssh_port"].as_i64().unwrap_or(22))?);
     let mut cfg = client::Config::default();
     cfg.inactivity_timeout = Some(IDLE);

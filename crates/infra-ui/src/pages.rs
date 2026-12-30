@@ -83,7 +83,8 @@ fn row(v: &Value, m: &Value) -> Row {
     let disk = s["disks"].as_array().into_iter().flatten().max_by(|a, b| ratio(a).total_cmp(&ratio(b)));
     let boxes = containers(l);
     let group = v["groups"].as_array().into_iter().flatten().find(|g| g["id"] == m["group_id"]).map(|g| text_of(&g["name"]));
-    let mut sub = text_of(&s["os"]);
+    let host = m["mode"] == "proxmox";
+    let mut sub = if host { t("Agent de Proxmox, lecture seule", "Proxmox agent, read-only").to_owned() } else { text_of(&s["os"]) };
     if !boxes.is_empty() {
         let word = if boxes.len() > 1 { t("conteneurs", "containers") } else { t("conteneur", "container") };
         sub = format!("{sub} · {} {word}", boxes.len());
@@ -113,7 +114,10 @@ fn row(v: &Value, m: &Value) -> Row {
         ],
         // La place prise n'a de sens que machine par machine.
         sum: [None, mem.map(|(t, a)| t - a), None],
-        group: [vm.as_ref().map(|(i, _)| format!("p{}", i["id"])).unwrap_or_default(), category(m, v)],
+        group: [
+            vm.as_ref().map(|(i, _)| format!("p{}", i["id"])).or_else(|| host.then(|| format!("p{}", m["host_instance"]))).unwrap_or_default(),
+            category(m, v),
+        ],
         icon: (format!("machine:{id}"), crate::images::for_machine(m["mode"].as_str().unwrap_or(""), &text_of(&s["os"]))),
         first: false,
         pale: false,
@@ -922,12 +926,18 @@ fn instance_form(a: App, old: Option<Value>, kind: &'static str, first: Value) {
     gws.extend(watch.get_untracked());
     let mut seen_gw = HashSet::new();
     gws.retain(|g| seen_gw.insert(g.clone()));
+    let with = RwSignal::new(false);
+    let host = StoredValue::new(o.clone());
     let limits = (!new && o["type"] == "proxmox").then(|| crate::limits::proxmox(&o));
     let body = move || json!({"type": kind.get_untracked(), "name": name.get_untracked(), "secret": sec.get_untracked(), "force": force.get_untracked(), "config": {"url": url.get_untracked(), "fingerprint": fp.get_untracked(), "node_exporter": exp.get_untracked(), "watch": watch.get_untracked(), "vm": vm.get_untracked()}});
     open_modal(a, move || {
         let (id, groups, gws, opts) = (id.clone(), groups.clone(), gws.clone(), opts.clone());
         view! {
             {x_head(format!("{} {}", if new { t("Relier", "Connect") } else { t("Config de", "Settings of") }, if !new { name.get_untracked() } else if kind.get_untracked() == "proxmox" { "Proxmox".to_owned() } else { "OPNsense".to_owned() }), move || a.close())}
+            {move || (new && kind.get() == "proxmox").then(|| view! { <div class="ways" role="radiogroup" aria-label=t("Comment le relier", "How to connect it")>{[
+                (false, t("Clé API seule", "API key only"), t("Le plus simple : rien à installer sur Proxmox.", "The simplest: nothing to install on Proxmox.")),
+                (true, t("Clé API et agent", "API key and agent"), t("Ajoute la charge de chaque cœur. Un petit programme en lecture seule tourne sur Proxmox.", "Adds the load of each core. A small read-only program runs on Proxmox.")),
+            ].map(|(on, n, h)| view! { <button type="button" class="part-of pick-kind" role="radio" class:primary=move || with.get() == on aria-checked=move || (with.get() == on).to_string() on:click=move |_| with.set(on)><span class="grow"><b>{n}</b><br /><span class="small">{h}</span></span></button> }).collect_view()}</div> })}
             <details open=new><summary>{t("Créer la clé en lecture seule", "Create the read-only key")}</summary>
                 {move || if kind.get() == "proxmox" { view! { <pre>"pveum user add infra@pve\npveum acl modify / --users infra@pve --roles PVEAuditor\npveum user token add infra@pve dash --privsep 1\npveum acl modify / --tokens 'infra@pve!dash' --roles PVEAuditor"</pre><p class="small">{t("Secret : infra@pve!dash=VALEUR", "Secret: infra@pve!dash=VALUE")}</p> }.into_any() } else { view! { <p class="small">{t("Système, Accès, Utilisateurs : crée « infra-ro » avec seulement : Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (pour la mémoire et le disque), Reporting: Traffic (pour le trafic). Puis crée une clé d'API. Secret : CLÉ:SECRET", "System, Access, Users: create \"infra-ro\" with only: Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (for memory and disk), Reporting: Traffic (for traffic). Then create an API key. Secret: KEY:SECRET")}</p> }.into_any() }}
             </details>
@@ -944,18 +954,41 @@ fn instance_form(a: App, old: Option<Value>, kind: &'static str, first: Value) {
             {new.then(|| check(t("Ajouter même si elle ne répond pas encore", "Add even if it does not answer yet"), force))}
             {(!gws.is_empty()).then(|| view! { <h3>{t("Passerelles à surveiller", "Gateways to watch")}</h3><p class="small muted">{t("Rien de coché : toutes. Une passerelle de secours normalement éteinte n'a pas à être cochée.", "Nothing ticked: all. A backup gateway that is normally off does not need ticking.")}</p>
                 {gws.into_iter().map(|g| { let (g1, g2) = (g.clone(), g.clone()); view! { <label class="check"><input type="checkbox" prop:checked=move || watch.with(|w| w.contains(&g1)) on:change:target=move |e| { let on = e.target().checked(); watch.update(|w| { w.retain(|x| *x != g2); if on { w.push(g2.clone()); } }) } />{g}</label> } }).collect_view()} })}
+            {(!new && kind.get_untracked() == "proxmox").then(|| host_agents(a, &host.get_value()))}
             {limits.map(|l| view! { <h3>{t("Alertes de ce Proxmox", "Alerts for this Proxmox")}</h3>{l.show()} })}
             {(!new).then(|| check(t("Active", "Active"), active))}
             {(!new && groups.len() > 1).then(|| select(t("Catégorie", "Category"), group, groups))}
             <div class="row">{button(t("Tester", "Test"), "", move || async move { a.config("POST", "/api/integrations/test", body()).await?; a.say(t("Connexion réussie, lecture seule confirmée.", "Connected, read-only confirmed.")); Ok(()) })}</div>
             <p></p>
             {footer(t("Enregistrer", "Save"), move || { let id = id.clone(); async move {
-                if new { a.config("POST", "/api/integrations", body()).await?; } else { let mut b = body(); b["group_id"] = json!(group.get_untracked().parse::<i64>().ok()); b["active"] = json!(active.get_untracked()); if let Some(l) = limits { b["limits"] = l.read()?; } a.config("PATCH", &format!("/api/integrations/{id}"), b).await?; }
+                if new {
+                    let r = a.config("POST", "/api/integrations", body()).await?;
+                    if with.get_untracked() && kind.get_untracked() == "proxmox" {
+                        a.refresh().await;
+                        crate::add::on_proxmox(a, &json!({"id": r["id"], "name": name.get_untracked(), "config": {"url": url.get_untracked()}}));
+                        return Ok(());
+                    }
+                } else { let mut b = body(); b["group_id"] = json!(group.get_untracked().parse::<i64>().ok()); b["active"] = json!(active.get_untracked()); if let Some(l) = limits { b["limits"] = l.read()?; } a.config("PATCH", &format!("/api/integrations/{id}"), b).await?; }
                 a.close();
                 Ok(())
             } })}
         }
     });
+}
+
+/// Dans la config d'un Proxmox : ses agents, et de quoi en ajouter un.
+fn host_agents(a: App, i: &Value) -> impl IntoView + use<> {
+    let have: Vec<(String, String)> = a.view.with_untracked(|v| {
+        let l = v["machines"].as_array().into_iter().flatten();
+        l.filter(|m| m["mode"] == "proxmox" && m["host_instance"] == i["id"]).map(|m| (text_of(&m["id"]), text_of(&m["name"]))).collect()
+    });
+    let i = i.clone();
+    view! {
+        <h3>{t("Agent sur Proxmox (option)", "Agent on Proxmox (optional)")}</h3>
+        {have.iter().map(|(id, n)| view! { <p><a href=format!("/machines/{id}") on:click=move |_| a.close()>{n.clone()}</a></p> }).collect_view()}
+        <p class="small muted">{t("Il ajoute la charge de chaque cœur, que la clé ne donne pas. Il lit seulement : aucune action et aucun terminal, même si le dashboard est piraté. Un agent par serveur du cluster.", "It adds the load of each core, which the key does not give. It only reads: no action and no terminal, even if the dashboard is hacked. One agent per server in the cluster.")}</p>
+        <button type="button" on:click=move |_| crate::add::on_proxmox(a, &i)>{t("Ajouter l'agent", "Add the agent")}</button>
+    }
 }
 
 // --- réseau ----------------------------------------------------------------------

@@ -14,6 +14,9 @@ pub enum Mode {
     Debian,
     Unraid,
     Other,
+    /// Un hôte Proxmox : lecture seule pour toujours, sans partie root. Il porte
+    /// toutes les VM, donc rien ne peut y être demandé d'ici.
+    Proxmox,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,7 +189,9 @@ impl Tunable {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, BoxError> {
-        let c: Self = serde_json::from_slice(&std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?)?;
+        let mut c: Self = serde_json::from_slice(&std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?)?;
+        // Même si quelqu'un a changé le fichier.
+        c.actions_enabled &= c.mode != Mode::Proxmox;
         c.check()?;
         Ok(c)
     }

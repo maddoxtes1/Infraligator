@@ -889,7 +889,7 @@ async fn agent_update(cfg: &Config, p: &Value) -> Result<Done, BoxError> {
 /// À distance, la partie root doit survivre au redémarrage du service : systemd
 /// s'en charge, et sur Unraid elle est lancée à part.
 pub fn remote_update(mode: Mode) -> bool {
-    release::KEY.is_some() && mode != Mode::Other
+    release::KEY.is_some() && !matches!(mode, Mode::Other | Mode::Proxmox)
 }
 
 /// `infra-agent update FICHIER` (avec `FICHIER.minisig` à côté), ou

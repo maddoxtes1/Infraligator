@@ -69,7 +69,7 @@ impl Enrollments {
         if !valid_address(addr) {
             return Err("bad_address".into());
         }
-        if !["debian", "unraid", "other"].contains(&mode) {
+        if !["debian", "unraid", "proxmox", "other"].contains(&mode) {
             return Err("bad_mode".into());
         }
         let port = b["port"].as_i64().unwrap_or(8130);
@@ -91,9 +91,11 @@ impl Enrollments {
         let force = if b["reenroll"] == true { " --force" } else { "" };
         let enroll = format!("enroll --token {t} --ca SHA256:{} --listen {listen} --from {dash_ip} --mode {mode}{force}", app.pki.ca_fingerprint());
         let v4 = addr.parse::<Ipv4Addr>().ok().zip(dash_ip.parse::<Ipv4Addr>().ok());
-        // Un ancien agent occupe déjà le port : on ne sait l'arrêter que sur Debian.
-        let one =
-            v4.filter(|_| force.is_empty() || mode == "debian").zip(std::fs::read(app.cfg.ui.with_file_name("infra-agent")).ok()).map(|((to, from), f)| {
+        // Un ancien agent occupe déjà le port : on ne sait l'arrêter qu'avec systemd.
+        let one = v4
+            .filter(|_| force.is_empty() || mode == "debian" || mode == "proxmox")
+            .zip(std::fs::read(app.cfg.ui.with_file_name("infra-agent")).ok())
+            .map(|((to, from), f)| {
                 let arm = std::fs::read(app.cfg.ui.with_file_name("infra-agent-aarch64")).ok();
                 let sha = |f: &Vec<u8>| hex(&sha256(f));
                 let c = install_command((to, port), from, &sha(&f), arm.as_ref().map(sha), &enroll, !force.is_empty());
@@ -245,6 +247,10 @@ pub async fn collect(app: Shared, m: Value) {
 async fn gather(app: &App, m: &Value) -> Result<Map<String, Value>, BoxError> {
     let mut out = Map::new();
     let mut paths = vec!["health", "system", "stacks", "mounts"];
+    if m["mode"] == "proxmox" {
+        // Seulement ses propres chiffres ; le reste vient de la clé en lecture seule.
+        paths.truncate(2);
+    }
     if m["mode"] == "unraid" {
         paths.extend(["unraid/array", "unraid/parity", "unraid/disks", "unraid/shares", "unraid/server"]);
     }
