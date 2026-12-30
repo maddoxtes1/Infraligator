@@ -43,6 +43,22 @@ Le certificat racine que tu ajoutes sur tes appareils ne vaut que pour **un seul
 - **Seul root peut lire cette clé.** Le dashboard ne le peut pas.
 - **La page web ne donne jamais de commande à coller** pour ajouter le certificat, parce que ton navigateur ne peut pas encore la vérifier. Les commandes viennent du terminal du serveur.
 
+## Agent sur un hôte Proxmox
+
+Il est facultatif, en plus de la clé API en lecture seule.
+
+- **Il lit seulement ses mesures, sa santé et son journal.** Il refuse toute action, même bien signée, tout terminal et toute mise à jour à distance.
+- **Il tourne sans root**, sans accès à la configuration du cluster (`/etc/pve`) ni aux disques des VM.
+
+## Catalogue d'apps Unraid
+
+Il vient d'Internet, et tout le monde peut y proposer une app. Le dashboard ne lui fait donc pas confiance.
+
+- **Il sert seulement à remplir les cases.** Rien ne s'installe sans ta signature, et la machine revérifie tout avant d'écrire.
+- **Une app qui demande plus de droits** exige une signature de niveau critique.
+- **Les « Extra Parameters » sont montrés, mais jamais appliqués.** Les plugins sont exclus.
+- **Ça ne dit pas si l'app est sûre.** Regarde qui la publie avant de signer.
+
 ## Mesures
 
 - Signature liée à la machine, à l'action, à la cible, aux paramètres, à un nombre unique et à 2 minutes. Une horloge non synchronisée fait refuser toute signature.
