@@ -287,7 +287,7 @@ fn window_view(a: App, x: Term) -> impl IntoView {
     view! {
         <div class="win" class:off=small role="dialog" aria-label=label style:left=move || format!("{}px", at.get().0) style:top=move || format!("{}px", at.get().1) style:z-index=move || (12 + front.get().min(100_000)).to_string() on:pointerdown=move |_| raise(a, &x1)>
             <div class="win-head" on:pointerdown=down on:pointermove=slide on:pointerup=move |_| grab.set_value(None) on:pointercancel=move |_| grab.set_value(None)>
-                <b>{x.name.clone()}</b><span class="muted small">{sub}</span>
+                <b title=x.name.clone()>{x.name.clone()}</b><span class="muted small" title=sub.clone()>{sub.clone()}</span>
                 {(!read).then(|| view! { {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed if down_box.get() => badge("", t("Docker arrêté", "Container stopped")), State::Closed => badge("", t("Fermé", "Closed")) }} })}
                 <span class="push row tight">
                     {move || (!read && st.get() == State::Closed && !down_box.get() && gone.with(String::is_empty)).then(|| { let x = x2.clone(); view! { <button type="button" on:click=move |_| start(a, x.clone())>{t("Reconnecter", "Reconnect")}</button> } })}
