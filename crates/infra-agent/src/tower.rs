@@ -268,11 +268,12 @@ async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     }
     // Un dossier déjà écrit dans Unraid reste comme il est.
     let had = old.paths();
-    let dirs = folders::missing(Path::new(folders::TOP), &new.paths().into_iter().filter(|p| !had.contains(p)).collect::<Vec<_>>())?;
+    let dirs: Vec<String> = new.paths().into_iter().filter(|p| !had.contains(p)).collect();
+    folders::missing(Path::new(folders::TOP), &dirs)?;
     // L'image d'abord : une image introuvable ne doit rien arrêter.
     let mut out = if new.image() == old.image() && !other { String::new() } else { fetch(&new.image(), p).await? };
     let run = was["state"] == "running";
-    let dirs = folders::make(&dirs)?;
+    let dirs = folders::make(Path::new(folders::TOP), &dirs)?;
     write_atomic(&file.with_extension(KEEP), text.as_bytes(), 0o600)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;
     let Err(why) = remake(cfg, name, Some(&was), run).await else {
@@ -330,9 +331,9 @@ async fn create(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     }
     let file = own.unwrap_or(file);
     let new = check(cfg, name, p, form, base.as_ref().map(|b| &b.2)).await?;
-    let dirs = folders::missing(Path::new(folders::TOP), &new.paths())?;
+    folders::missing(Path::new(folders::TOP), &new.paths())?;
     let mut out = fetch(&new.image(), p).await?;
-    let dirs = folders::make(&dirs)?;
+    let dirs = folders::make(Path::new(folders::TOP), &new.paths())?;
     let was = std::fs::read(&file).ok();
     std::fs::create_dir_all(&d)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;

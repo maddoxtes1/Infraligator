@@ -87,9 +87,10 @@ pub fn missing(top: &Path, l: &[String]) -> Result<Vec<PathBuf>, String> {
 
 /// Les crée comme la page Docker d'Unraid : à « nobody », pour que le programme du
 /// docker puisse y écrire. Rend ceux qui sont neufs, du plus haut au plus bas.
-pub fn make(l: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+/// Tout est revérifié ici : télécharger l'image a pu prendre du temps.
+pub fn make(top: &Path, l: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut new = vec![];
-    for p in l {
+    for p in missing(top, l)? {
         let mut todo: Vec<&Path> = p.ancestors().take_while(|a| a.symlink_metadata().is_err()).collect();
         todo.reverse();
         for d in todo {

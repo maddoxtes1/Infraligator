@@ -284,7 +284,9 @@ impl Agent {
             }
             ["templates"] => self.boxes(crate::tower::view(&cfg, None).await),
             ["templates", id] => self.boxes(crate::tower::saved(&cfg, id).await),
-            ["folders"] if crate::tower::able(&cfg) => self.folders(query(q, "at").and_then(unb64)).await,
+            ["folders"] if crate::tower::able(&cfg) && cfg.actions_enabled && cfg.tunable.templates_enabled => {
+                self.folders(query(q, "at").and_then(unb64)).await
+            }
             ["containers", name, "template"] if valid_container(name) => self.boxes(crate::tower::view(&cfg, Some(name)).await),
             ["containers", name, what] if valid_container(name) => {
                 let r = match what {
