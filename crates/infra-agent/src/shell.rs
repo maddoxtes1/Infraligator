@@ -34,6 +34,12 @@ const END: &str = r#"for p in /proc/[0-9]*; do grep -qs "INFRA_SHELL=$1" "$p/env
 
 /// Ce qui permettrait de sortir du docker : `(genre, détail)`. Vide : rien.
 pub fn powers(i: &Value) -> Vec<String> {
+    powers_on(i, Path::new("/etc/unraid-version").exists())
+}
+
+fn powers_on(i: &Value, unraid: bool) -> Vec<String> {
+    // Unraid démarre sur une clé USB : là, même un seul appareil peut être elle.
+    let one_usb = |p: &str| !unraid && one_usb(p);
     let h = &i["HostConfig"];
     let mut out = Vec::new();
     let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>();
@@ -63,13 +69,13 @@ pub fn powers(i: &Value) -> Vec<String> {
     }
     for d in h["Devices"].as_array().into_iter().flatten() {
         let d = d["PathOnHost"].as_str().unwrap_or("?");
-        if !DEVICES.iter().any(|x| d.starts_with(x)) || d.contains("..") {
+        if !(DEVICES.iter().any(|x| d.starts_with(x)) || one_usb(d)) || d.contains("..") {
             out.push(format!("device {d}"));
         }
     }
     for m in i["Mounts"].as_array().into_iter().flatten().filter(|m| !matches!(m["Type"].as_str(), Some("volume" | "tmpfs"))) {
         let p = m["Source"].as_str().unwrap_or("?");
-        if commands(p) {
+        if commands(p) && !one_usb(p) {
             out.push(format!("path {p}"));
         }
     }
@@ -96,19 +102,8 @@ const CAPS: &[&str] = &[
     "IPC_LOCK",
     "SYS_RESOURCE",
 ];
-const DEVICES: &[&str] = &[
-    "/dev/dri",
-    "/dev/net/tun",
-    "/dev/snd",
-    "/dev/ttyUSB",
-    "/dev/ttyACM",
-    "/dev/serial/",
-    "/dev/nvidia",
-    "/dev/kfd",
-    "/dev/fuse",
-    "/dev/bus/usb",
-    "/dev/video",
-];
+const DEVICES: &[&str] =
+    &["/dev/dri", "/dev/net/tun", "/dev/snd", "/dev/ttyUSB", "/dev/ttyACM", "/dev/serial/", "/dev/nvidia", "/dev/kfd", "/dev/fuse", "/dev/video"];
 /// Dossiers de la machine d'où on la commande, ou qui gardent ses secrets.
 const HOST: &[&str] = &[
     "/bin",
@@ -142,7 +137,6 @@ const HARMLESS: &[&str] = &[
     "/dev/snd",
     "/dev/net/tun",
     "/dev/serial",
-    "/dev/bus/usb",
     "/etc/localtime",
     "/etc/timezone",
     "/etc/ssl/certs",
@@ -158,6 +152,14 @@ const HARMLESS: &[&str] = &[
     "/usr/share/fonts",
     "/run/udev",
 ];
+
+/// Un seul appareil USB, `/dev/bus/usb/001/004`. Le dossier entier donnerait aussi
+/// les disques USB de la machine, à écrire sans passer par leurs fichiers.
+fn one_usb(p: &str) -> bool {
+    p.strip_prefix("/dev/bus/usb/")
+        .and_then(|x| x.split_once('/'))
+        .is_some_and(|(a, b)| [a, b].iter().all(|x| x.len() == 3 && x.bytes().all(|c| c.is_ascii_digit())))
+}
 
 fn commands(p: &str) -> bool {
     let p = Path::new(p);
@@ -567,11 +569,13 @@ mod tests {
             bind("/home/moi/docker/app"),
             bind("/etc/localtime"),
             bind("/dev/dri"),
+            bind("/dev/bus/usb/001/004"),
         ] {
             assert!(powers(&boxed(json!({}), m.clone())).is_empty(), "{m}");
         }
         for h in [
             json!({"CapAdd": ["NET_ADMIN", "CAP_SYS_NICE"], "Devices": [{"PathOnHost": "/dev/net/tun"}]}),
+            json!({"Devices": [{"PathOnHost": "/dev/bus/usb/001/004"}]}),
             json!({"NetworkMode": "host"}),
             json!({"SecurityOpt": ["no-new-privileges:true"]}),
         ] {
@@ -593,6 +597,8 @@ mod tests {
             json!({"SecurityOpt": ["label=disable"]}),
             json!({"Devices": [{"PathOnHost": "/dev/sda"}]}),
             json!({"Devices": [{"PathOnHost": "/dev/dri/../sda"}]}),
+            json!({"Devices": [{"PathOnHost": "/dev/bus/usb"}]}),
+            json!({"Devices": [{"PathOnHost": "/dev/bus/usb/001"}]}),
             json!({"DeviceCgroupRules": ["b 8:* rwm"]}),
         ] {
             assert!(!powers(&boxed(h.clone(), json!([]))).is_empty(), "{h}");
@@ -616,6 +622,9 @@ mod tests {
             "/srv/../etc",
             "/boot/config",
             "/dev",
+            "/dev/bus/usb",
+            "/dev/bus/usb/001",
+            "/dev/bus/usb/001/../002",
             "/proc",
             "/sys/fs/cgroup",
             "relatif",
@@ -624,6 +633,10 @@ mod tests {
             assert!(!powers(&boxed(json!({}), json!([{"Type": "bind", "Source": s}]))).is_empty(), "{s}");
         }
         assert!(!powers(&json!({})).is_empty());
+        // Sur Unraid, l'appareil peut être la clé de démarrage.
+        let key = "/dev/bus/usb/001/004";
+        assert!(!powers_on(&boxed(json!({"Devices": [{"PathOnHost": key}]}), json!([])), true).is_empty());
+        assert!(!powers_on(&boxed(json!({}), json!([{"Type": "bind", "Source": key}])), true).is_empty());
     }
 
     #[test]

@@ -194,7 +194,7 @@ pub async fn uninstall(mode: Mode, by_unraid: bool) -> Result<(), BoxError> {
         if std::fs::read_to_string(SSHD).is_ok_and(|t| t.starts_with(LOCK)) {
             // Retirer ce réglage ouvrirait aux mots de passe un serveur que nous
             // avons installé : il est arrêté, et reste fermé.
-            exec::run("systemctl", &["disable", "--now", "ssh.socket", "ssh.service"], 30).await;
+            stop_ssh().await;
             println!("Le serveur SSH installé avec le terminal est arrêté. Ses règles restent dans {SSHD}.");
         } else if std::fs::remove_file(SSHD).is_ok() {
             exec::run("systemctl", &["reload", "ssh"], 30).await;
@@ -253,6 +253,10 @@ async fn put_sshd(text: &str) -> Result<(), BoxError> {
     Ok(())
 }
 
+async fn stop_ssh() {
+    exec::run("systemctl", &["disable", "--now", "ssh.socket", "ssh.service"], 30).await;
+}
+
 fn sshd_here() -> bool {
     Path::new("/usr/sbin/sshd").exists()
 }
@@ -288,7 +292,12 @@ pub async fn sshd_install(mode: Mode, user: &str) -> Result<(), BoxError> {
         exec::run("apt-get", &["update"], 300).await;
         let r = exec::run("apt-get", &get, 600).await;
         if !r.ok {
-            std::fs::remove_file(SSHD)?;
+            // Arrivé à moitié, il peut déjà tourner : il garde notre réglage, et s'arrête.
+            if sshd_here() {
+                stop_ssh().await;
+            } else {
+                std::fs::remove_file(SSHD)?;
+            }
             return Err(format!("openssh-server ne s'installe pas : {}", r.text()).into());
         }
     }
@@ -321,7 +330,11 @@ pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<
     // Certaines distributions ne lisent pas ce dossier : autant le dire ici.
     let real = exec::run("sshd", &["-T", "-C", &format!("user={user},host=x,addr={}", from[0])], 10).await;
     if !real.text().to_lowercase().contains(&format!("authorizedkeyscommand {} keys", crate::privileged::BINARY)) {
-        std::fs::remove_file(SSHD)?;
+        if alone {
+            stop_ssh().await;
+        } else {
+            std::fs::remove_file(SSHD)?;
+        }
         return Err("ce serveur SSH ne lit pas /etc/ssh/sshd_config.d : ajoute « Include /etc/ssh/sshd_config.d/*.conf » au début de sshd_config".into());
     }
     c.save(config_path)?;
