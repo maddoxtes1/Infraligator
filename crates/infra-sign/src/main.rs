@@ -9,6 +9,7 @@ use infra_proto::action::{ACTIONS, Action, Level, MAX_LIFETIME, required_level, 
 use infra_proto::envelope::{DirectSig, Envelope, Proof};
 use infra_proto::show::{describe, safe};
 use infra_proto::signers::Policy;
+use infra_proto::version::{name, split, tag};
 use infra_proto::{PROTOCOL_VERSION, b64, unb64};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -33,6 +34,8 @@ const HELP: &str = "infra-sign — signe les actions du dashboard depuis ce PC
 
   infra-sign release-key [--key FICHIER]         clé de publication, à compiler dans les programmes
   infra-sign release DOSSIER [--key FICHIER]     vérifie puis signe une version à publier
+  infra-sign verified DOSSIER [--key FICHIER]    après les essais : la même version, pour tous
+  infra-sign withdraw DOSSIER VERSION [--key FICHIER]   retire une version où une faille est trouvée
 
 ACTION est le texte copié depuis le dashboard (sinon lu sur l'entrée standard).
 ";
@@ -78,6 +81,15 @@ fn go() -> Res<()> {
             Ok(())
         }
         Some("release") => release(&key, Path::new(pos.get(1).ok_or("dossier manquant")?)),
+        Some("verified") => {
+            let dir = Path::new(pos.get(1).ok_or("dossier manquant")?);
+            let v = read_release(dir)?.1;
+            again(&key, dir, &split(&v).map_or(v, |x| x.0), "essayée, elle sera proposée à TOUS les dashboards, sans changer un fichier.", make_verified)
+        }
+        Some("withdraw") => {
+            let (dir, v) = (Path::new(pos.get(1).ok_or("dossier manquant")?), pos.get(2).ok_or("version manquante")?);
+            again(&key, dir, v, "elle ne sera plus proposée, et ceux qui l'ont recevront une alerte. Pour de bon.", |l| withdraw(l, v))
+        }
         Some("sign") => sign(&key, pos.get(1).cloned()),
         _ => {
             print!("{HELP}");
@@ -312,7 +324,12 @@ fn read_release(dir: &Path) -> Res<(Value, String, Vec<String>)> {
 fn release(p: &Path, dir: &Path) -> Res<()> {
     let key = load(p)?;
     let (l, v, names) = read_release(dir)?;
-    eprintln!("\nTu vas signer la version {v} d'Infraligator :\n");
+    let test = l["channel"] == "test";
+    if test && split(&v).is_none() {
+        return Err("une version en test doit avoir un numéro de build, de 1 à 99".into());
+    }
+    let shown = name(&v, Some(if test { &[] } else { std::slice::from_ref(&v) }));
+    eprintln!("\nTu vas signer la version {shown} d'Infraligator :\n");
     for n in &names {
         eprintln!("  {}  {}", l["files"][n]["sha256"].as_str().unwrap_or(""), safe(n));
     }
@@ -320,16 +337,66 @@ fn release(p: &Path, dir: &Path) -> Res<()> {
     for x in l["releases"][0]["fr"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         eprintln!("  - {}", safe(x));
     }
-    eprint!("\nTous les dashboards accepteront ces fichiers. Écris « {v} » pour confirmer : ");
+    let who = if test { "EN TEST : seuls les dashboards qui le demandent la verront." } else { "Tous les dashboards accepteront ces fichiers." };
+    eprint!("\n{who} Écris « {shown} » pour confirmer : ");
+    std::io::stderr().flush()?;
+    let mut s = String::new();
+    std::io::stdin().lock().read_line(&mut s)?;
+    if s.trim() != shown {
+        return Err("annulé, rien n'a été signé".into());
+    }
+    let k = open(&key, &passphrase("Phrase de passe : ")?)?;
+    sign_release(dir, &k)?;
+    eprintln!("\nSigné. Tout le contenu de {} peut être publié.", dir.display());
+    Ok(())
+}
+
+/// Relit une liste déjà signée, la change, et signe **la liste seule** : les
+/// fichiers restent ceux que cette clé a signés, à l'octet près.
+fn sign_again(dir: &Path, k: &Ed25519KeyPair, change: impl FnOnce(&mut Value) -> Res<()>) -> Res<()> {
+    let (list, sig) = (dir.join("versions.json"), dir.join("versions.json.minisig"));
+    let data = std::fs::read(&list).map_err(|e| format!("versions.json : {e}"))?;
+    let mut l: Value = serde_json::from_slice(&data)?;
+    let of = |l: &Value| format!("infraligator-versions {}", l["releases"][0]["version"].as_str().unwrap_or(""));
+    // Ed25519 donne toujours la même signature : la refaire suffit à vérifier.
+    if std::fs::read_to_string(&sig).ok().as_deref() != Some(&minisign_sign(k, &data, &of(&l))) {
+        return Err("cette liste n'est pas signée par ta clé : rien n'est signé".into());
+    }
+    change(&mut l)?;
+    let text = format!("{l:#}\n");
+    std::fs::write(&list, &text)?;
+    std::fs::write(&sig, minisign_sign(k, text.as_bytes(), &of(&l)))?;
+    Ok(())
+}
+
+fn make_verified(l: &mut Value) -> Res<()> {
+    let was = l.as_object_mut().and_then(|l| l.remove("channel"));
+    if was == Some(json!("test")) { Ok(()) } else { Err("cette version n'est pas en test : rien à faire".into()) }
+}
+
+/// `v` comme il est montré : « 0.10.12 », ou « beta-0.10.12.build-02 ».
+fn withdraw(l: &mut Value, v: &str) -> Res<()> {
+    let all: Vec<String> = l["releases"].as_array().into_iter().flatten().filter_map(|r| Some(r["version"].as_str()?.to_owned())).collect();
+    let is = |x: &&String| name(x, Some(std::slice::from_ref(*x))) == v || tag(x) == v;
+    let v = all.iter().find(is).ok_or_else(|| format!("la version {} n'est pas dans cette liste", safe(v)))?;
+    let l = l.as_object_mut().ok_or("liste illisible")?.entry("withdrawn").or_insert(json!([])).as_array_mut().ok_or("liste illisible")?;
+    if !l.iter().any(|x| x == v.as_str()) {
+        l.push(v.as_str().into());
+    }
+    Ok(())
+}
+
+fn again(p: &Path, dir: &Path, v: &str, what: &str, change: impl FnOnce(&mut Value) -> Res<()>) -> Res<()> {
+    let key = load(p)?;
+    eprint!("\nVersion {} : {what}\nÉcris « {} » pour confirmer : ", safe(v), safe(v));
     std::io::stderr().flush()?;
     let mut s = String::new();
     std::io::stdin().lock().read_line(&mut s)?;
     if s.trim() != v {
         return Err("annulé, rien n'a été signé".into());
     }
-    let k = open(&key, &passphrase("Phrase de passe : ")?)?;
-    sign_release(dir, &k)?;
-    eprintln!("\nSigné. Tout le contenu de {} peut être publié.", dir.display());
+    sign_again(dir, &open(&key, &passphrase("Phrase de passe : ")?)?, change)?;
+    eprintln!("\nSigné. Publie versions.json et versions.json.minisig.");
     Ok(())
 }
 
@@ -376,18 +443,37 @@ mod tests {
         let f = |b: &[u8]| json!({"sha256": infra_proto::hex(&sha(b)), "size": b.len()});
         std::fs::write(d.join("infra-agent-x86_64"), b"agent").unwrap();
         std::fs::write(d.join("agent.sh"), b"script").unwrap();
-        let l = json!({"v": 1, "releases": [{"version": "9.8.7", "date": "2026-01-01", "fr": ["Mieux"], "en": ["Better"]}], "files": {"infra-agent-x86_64": f(b"agent"), "agent.sh": f(b"script")}});
+        let l = json!({"v": 1, "releases": [{"version": "9.8.701", "date": "2026-01-01", "fr": ["Mieux"], "en": ["Better"]}], "files": {"infra-agent-x86_64": f(b"agent"), "agent.sh": f(b"script")}});
         std::fs::write(d.join("versions.json"), l.to_string()).unwrap();
         sign_release(&d, &k).unwrap();
         // Relu par le vrai lecteur, celui du dashboard et de l'agent.
         let read = |n: &str| std::fs::read_to_string(d.join(n)).unwrap();
         let (text, sig) = (read("versions.json"), read("versions.json.minisig"));
         let g = List::open(Some(&pk), text.as_bytes(), &sig).unwrap();
-        assert_eq!(g.latest(), "9.8.7");
+        assert_eq!(g.latest(), "9.8.701");
         assert!(List::open(Some(&pk), text.replace("Better", "Bitter").as_bytes(), &sig).is_err());
         assert!(List::open(Some(&pk), b"script", &g.files["infra-agent-x86_64"].minisig).is_err());
         assert_eq!(g.files["infra-agent-x86_64"].minisig, read("infra-agent-x86_64.minisig"));
-        assert_eq!(verify(&pk, b"agent", &g.files["infra-agent-x86_64"].minisig).as_deref(), Some("infra-agent 9.8.7 x86_64"));
+        assert_eq!(verify(&pk, b"agent", &g.files["infra-agent-x86_64"].minisig).as_deref(), Some("infra-agent 9.8.701 x86_64"));
+        // En test d'abord, puis pour tous : les fichiers et leurs signatures ne bougent pas.
+        assert!(!g.testing() && sign_again(&d, &k, make_verified).is_err(), "déjà vérifiée");
+        let mut t: Value = serde_json::from_str(&text).unwrap();
+        t["channel"] = "test".into();
+        std::fs::write(d.join("versions.json"), t.to_string()).unwrap();
+        assert!(sign_again(&d, &k, make_verified).is_err(), "marque ajoutée sans signature");
+        sign_release(&d, &k).unwrap();
+        let list = || List::open(Some(&pk), read("versions.json").as_bytes(), &read("versions.json.minisig")).unwrap();
+        let test = list();
+        assert!(test.testing());
+        assert!(sign_again(&d, &Ed25519KeyPair::from_seed_unchecked(&[4; 32]).unwrap(), make_verified).is_err(), "autre clé");
+        sign_again(&d, &k, make_verified).unwrap();
+        let all = list();
+        assert!(!all.testing() && all.files["infra-agent-x86_64"].minisig == test.files["infra-agent-x86_64"].minisig);
+        // Une faille trouvée ensuite : la version est retirée.
+        assert!(sign_again(&d, &k, |l| withdraw(l, "1.1.1")).is_err() && list().withdrawn.is_empty());
+        sign_again(&d, &k, |l| withdraw(l, "9.8.7")).unwrap();
+        sign_again(&d, &k, |l| withdraw(l, "9.8.7")).unwrap();
+        assert_eq!(list().withdrawn, ["9.8.701"]);
         // Un fichier changé après coup : rien n'est signé.
         std::fs::write(d.join("agent.sh"), b"autre").unwrap();
         assert!(sign_release(&d, &k).is_err());

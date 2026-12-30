@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
-//! Terminaux SSH dans des fenêtres flottantes : on peut en ouvrir plusieurs, les
-//! déplacer, les réduire et changer de page sans couper leur session.
+//! Fenêtres flottantes : terminal d'une machine (SSH) ou d'un docker, et journaux.
+//! On peut en ouvrir plusieurs, les déplacer, les réduire et changer de page sans
+//! couper leur session.
 use crate::core::{App, app, text_of};
 use crate::js;
 use crate::list::{CROSS, icon as line};
 use crate::text::{explain, power_word, t};
-use crate::widgets::{badge, free, open_modal, x_head};
+use crate::widgets::{badge, button, free, open_modal, x_head};
 use leptos::ev::PointerEvent;
 use leptos::prelude::*;
 use serde_json::json;
@@ -19,12 +20,26 @@ enum State {
     Closed,
 }
 
+#[derive(Clone, PartialEq)]
+enum Kind {
+    /// Le compte utilisé sur la machine.
+    Ssh(String),
+    /// Unraid : par son agent, puis le mot de passe root.
+    Host,
+    /// Le docker dans lequel les commandes sont tapées.
+    Docker(String),
+    /// Le docker dont on lit les journaux.
+    Logs(String),
+}
+
 #[derive(Clone)]
 pub struct Term {
     n: usize,
     machine: String,
     name: String,
-    user: String,
+    kind: Kind,
+    /// Journaux : ce qui a été lu.
+    text: RwSignal<String>,
     st: RwSignal<State>,
     err: RwSignal<Option<String>>,
     small: RwSignal<bool>,
@@ -40,9 +55,14 @@ pub fn user(a: App, machine: &str) -> Option<String> {
     a.machine(machine).and_then(|m| m["live"]["data"]["health"]["config"]["ssh_user"].as_str().map(str::to_owned))
 }
 
+/// Permis sur la page d'Infraligator dans Unraid.
+fn host(a: App, machine: &str) -> bool {
+    a.machine(machine).is_some_and(|m| m["live"]["data"]["health"]["terminal"] == true && m["live"]["data"]["health"]["actions_enabled"] == true)
+}
+
 /// Ouvre un terminal, ou explique comment l'activer.
 pub fn open(a: App, machine: String) {
-    if user(a, &machine).is_some() {
+    if user(a, &machine).is_some() || host(a, &machine) {
         return show(a, machine);
     }
     // Peut-être vient-il d'être activé : on regarde l'état le plus récent.
@@ -54,9 +74,55 @@ pub fn open(a: App, machine: String) {
 
 fn show(a: App, machine: String) {
     let Some(m) = a.machine(&machine) else { return a.say(explain("unknown_machine")) };
-    let Some(user) = user(a, &machine) else { return help(a, text_of(&m["name"]), m["mode"] == "unraid") };
+    if m["mode"] == "unraid" && host(a, &machine) {
+        if let Some(x) = add(a, machine, Kind::Host, String::new()) {
+            start(a, x);
+        }
+        return;
+    }
+    let Some(user) = user(a, &machine).filter(|_| m["mode"] != "unraid") else { return help(a, text_of(&m["name"]), m["mode"] == "unraid") };
+    if let Some(x) = add(a, machine, Kind::Ssh(user), String::new()) {
+        start(a, x);
+    }
+}
+
+/// Un terminal dans un docker : une signature directe à chaque fois.
+pub fn inside(a: App, machine: String, name: String) {
+    if let Some(x) = add(a, machine, Kind::Docker(name), String::new()) {
+        start(a, x);
+    }
+}
+
+fn logs_path(name: &str) -> String {
+    format!("/v1/containers/{name}/logs?tail=300")
+}
+
+/// Les journaux d'un docker. Déjà ouverts : leur fenêtre revient devant.
+pub fn logs(a: App, machine: String, name: String) {
+    let kind = Kind::Logs(name.clone());
+    if let Some(x) = a.terms.get_untracked().into_iter().find(|x| x.machine == machine && x.kind == kind) {
+        a.close();
+        x.small.set(false);
+        return raise(a, &x);
+    }
+    a.run(async move {
+        let first = text_of(&a.read(&machine, &logs_path(&name)).await?["logs"]);
+        if let Some(x) = add(a, machine, kind, first) {
+            x.st.set(State::Open);
+            js::log_end(&id(x.n));
+        }
+        Ok(())
+    });
+}
+
+fn add(a: App, machine: String, kind: Kind, text: String) -> Option<Term> {
+    let Some(m) = a.machine(&machine) else {
+        a.say(explain("unknown_machine"));
+        return None;
+    };
     if a.terms.with_untracked(Vec::len) >= MAX {
-        return a.say(t("Huit terminaux au plus : ferme-en un d'abord.", "Eight terminals at most: close one first."));
+        a.say(t("Huit fenêtres au plus : ferme-en une d'abord.", "Eight windows at most: close one first."));
+        return None;
     }
     free(|| {
         thread_local!(static N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
@@ -66,8 +132,12 @@ fn show(a: App, machine: String) {
         let x = Term {
             n,
             machine,
-            name: text_of(&m["name"]),
-            user,
+            name: match &kind {
+                Kind::Ssh(_) | Kind::Host => text_of(&m["name"]),
+                Kind::Docker(n) | Kind::Logs(n) => n.clone(),
+            },
+            text: RwSignal::new(text),
+            kind,
             st: RwSignal::new(State::Wait),
             err: RwSignal::new(None),
             small: RwSignal::new(false),
@@ -76,15 +146,15 @@ fn show(a: App, machine: String) {
         };
         a.terms.update(|l| l.push(x.clone()));
         a.close();
-        start(a, x);
-    });
+        Some(x)
+    })
 }
 
 fn id(n: usize) -> String {
     format!("term-{n}")
 }
 
-/// Une signature par session : clé SSH à usage unique.
+/// Une signature par session : clé SSH ou ticket à usage unique.
 fn start(a: App, x: Term) {
     if a.machine(&x.machine).is_some_and(|m| m["power"] == "off") {
         return x.st.set(State::Closed);
@@ -94,8 +164,13 @@ fn start(a: App, x: Term) {
     leptos::task::spawn_local(async move {
         let m = x.machine.clone();
         let r: Result<(), String> = async {
-            let p = a.post(&format!("/api/machines/{m}/ssh/prepare"), json!({})).await?;
-            let env = a.sign(&m, "ssh.open", &m, p["params"].clone(), &a.fresh_policy(&m).await).await?;
+            let (ask, action, target) = match &x.kind {
+                Kind::Docker(n) => (format!("shell/{n}"), "container.shell", n.clone()),
+                Kind::Host => ("shell".to_owned(), "host.shell", m.clone()),
+                _ => ("ssh/prepare".to_owned(), "ssh.open", m.clone()),
+            };
+            let p = a.post(&format!("/api/machines/{m}/{ask}"), json!({})).await?;
+            let env = a.sign(&m, action, &target, p["params"].clone(), &a.fresh_policy(&m).await).await?;
             a.post(&format!("/api/machines/{m}/ssh"), json!({"terminal": p["terminal"], "envelope": env})).await?;
             let st = x.st;
             let cb = Closure::<dyn FnMut(String)>::new(move |s: String| {
@@ -108,6 +183,7 @@ fn start(a: App, x: Term) {
         }
         .await;
         if let Err(e) = r {
+            // Fermée pendant la signature : plus rien à montrer.
             let _ = x.st.try_set(State::Closed);
             let _ = x.err.try_set(Some(explain(&e)));
         }
@@ -130,10 +206,14 @@ fn help(a: App, name: String, unraid: bool) {
     open_modal(a, move || {
         view! {
             {x_head(format!("Terminal · {name}"), move || a.close())}
-            <p>{t("Le terminal n'est pas encore activé sur cette machine. Il ne peut pas l'être d'ici, exprès : il faut lancer une commande dessus, une seule fois.", "The terminal is not enabled on this machine yet. It cannot be done from here, on purpose: one command has to be run on it, once.")}</p>
-            {if unraid { view! { <p class="note">{t("Unraid oublie ce réglage à chaque redémarrage : le terminal n'y est pas proposé. Utilise celui de sa page web.", "Unraid forgets this setting at every reboot: the terminal is not offered there. Use the one on its web page.")}</p> }.into_any() } else { view! {
-                <h3>{t("Sur la machine, en root", "On the machine, as root")}</h3><pre id="ssh-help">"infra-agent sshd-setup UTILISATEUR"</pre>
-                <p class="small muted">{t("UTILISATEUR est ton compte normal sur cette machine, pas root. Une fois dans le terminal, « su - » ou « sudo -i » demande le mot de passe pour devenir root.", "UTILISATEUR is your normal account on that machine, not root. Once in the terminal, \"su -\" or \"sudo -i\" asks for the password to become root.")}</p>
+            <p>{t("Le terminal n'est pas encore activé sur cette machine. Il ne peut pas l'être d'ici, exprès : ça se fait dessus, une seule fois.", "The terminal is not enabled on this machine yet. It cannot be done from here, on purpose: it is done on the machine, once.")}</p>
+            {if unraid { view! {
+                <p>{t("Dans Unraid : Réglages (Settings), Infraligator, puis « Permettre les actions signées » et « Permettre le terminal ».", "In Unraid: Settings, Infraligator, then \"Allow signed actions\" and \"Allow the terminal\".")}</p>
+                <p class="small muted">{t("C'est gardé sur la clé USB : pas à refaire après un redémarrage. Chaque ouverture demandera ta clé, puis le mot de passe root d'Unraid.", "It is kept on the USB key: no need to do it again after a reboot. Each opening will ask for your key, then the Unraid root password.")}</p>
+                <p class="small muted">{t("Ce bouton n'est pas là ? L'agent de cet Unraid est trop ancien : mets-le à jour.", "No such button? The agent of this Unraid is too old: update it.")}</p>
+            }.into_any() } else { view! {
+                <h3>{t("Sur la machine, en root", "On the machine, as root")}</h3><pre id="ssh-help">"infra-agent sshd-setup infra --create"</pre>
+                <p class="small muted">{t("Elle installe le serveur SSH s'il manque et crée le compte « infra ». Pour ton propre compte, mets son nom à la place. Une fois dans le terminal, « su - » demande le mot de passe root.", "It installs the SSH server if missing and creates the \"infra\" account. For your own account, put its name instead. Once in the terminal, \"su -\" asks for the root password.")}</p>
                 <p class="small muted">{t("Le bouton marche ensuite tout seul, en moins d'une minute. Le pare-feu doit laisser le dashboard joindre le port SSH de la machine.", "The button then works by itself, within a minute. The firewall must let the dashboard reach the machine's SSH port.")}</p>
             }.into_any() }}
         }
@@ -145,8 +225,8 @@ pub fn layer() -> impl IntoView {
     let a = app();
     view! {
         <div class="wins"><For each=move || a.terms.get() key=|x| x.n let(x)>{window_view(a, x)}</For></div>
-        {move || a.terms.with(|l| !l.is_empty()).then(|| view! { <div class="dock" role="toolbar" aria-label=t("Terminaux ouverts", "Open terminals")>
-            <For each=move || a.terms.get() key=|x| x.n let(x)>{ let (y, small, st, n) = (x.name.clone(), x.small, x.st, x.n); let z = x.clone(); view! {
+        {move || a.terms.with(|l| !l.is_empty()).then(|| view! { <div class="dock" role="toolbar" aria-label=t("Fenêtres ouvertes", "Open windows")>
+            <For each=move || a.terms.get() key=|x| x.n let(x)>{ let (y, small, st, n) = (match x.kind { Kind::Logs(_) => format!("{} · {}", x.name, t("journaux", "logs")), _ => x.name.clone() }, x.small, x.st, x.n); let z = x.clone(); view! {
                 <button type="button" class:primary=move || !small.get() on:click=move |_| { small.update(|s| *s = !*s); if !small.get_untracked() { raise(a, &z); js::term_focus(&id(n)); } }>
                     <i aria-hidden="true">{move || match st.get() { State::Open => "●", State::Wait => "…", State::Closed => "○" }}</i>{y}</button>
             } }</For>
@@ -181,7 +261,22 @@ fn window_view(a: App, x: Term) -> impl IntoView {
         }
     };
     let (x1, x2, x3) = (x.clone(), x.clone(), x.clone());
-    let label = format!("Terminal {}", x.name);
+    let read = matches!(x.kind, Kind::Logs(_));
+    let label = format!("{} {}", if read { t("Journaux de", "Logs of") } else { "Terminal" }, x.name);
+    let host = a.machine(&x.machine).map(|m| text_of(&m["name"])).unwrap_or_default();
+    let sub = match &x.kind {
+        Kind::Ssh(user) => format!("{user}@{}", x.machine),
+        Kind::Host => format!("root@{}", x.machine),
+        Kind::Docker(_) => format!("{} {host}", t("dans le docker, sur", "in the container, on")),
+        Kind::Logs(_) => format!("{} {host}", t("journaux, sur", "logs, on")),
+    };
+    // Son docker s'est arrêté : rouvrir ne servirait à rien.
+    let (m4, k4) = (x.machine.clone(), x.kind.clone());
+    let down_box = Memo::new(move |_| {
+        let Kind::Docker(n) = &k4 else { return false };
+        a.view.with(|v| crate::docker::stopped(v, &m4, n))
+    });
+    let close = if read { t("Fermer", "Close") } else { t("Fermer la session", "Close the session") };
     let (m2, m3) = (x.machine.clone(), x.machine.clone());
     // Une machine arrêtée ne répondra pas : inutile de laisser « Connexion… ».
     let gone = Memo::new(move |_| {
@@ -192,19 +287,30 @@ fn window_view(a: App, x: Term) -> impl IntoView {
     view! {
         <div class="win" class:off=small role="dialog" aria-label=label style:left=move || format!("{}px", at.get().0) style:top=move || format!("{}px", at.get().1) style:z-index=move || (12 + front.get().min(100_000)).to_string() on:pointerdown=move |_| raise(a, &x1)>
             <div class="win-head" on:pointerdown=down on:pointermove=slide on:pointerup=move |_| grab.set_value(None) on:pointercancel=move |_| grab.set_value(None)>
-                <b>{x.name.clone()}</b><span class="muted small">{format!("{}@{}", x.user, x.machine)}</span>
-                {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed => badge("", t("Fermé", "Closed")) }}
+                <b>{x.name.clone()}</b><span class="muted small">{sub}</span>
+                {(!read).then(|| view! { {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed if down_box.get() => badge("", t("Docker arrêté", "Container stopped")), State::Closed => badge("", t("Fermé", "Closed")) }} })}
                 <span class="push row tight">
-                    {move || (st.get() == State::Closed && gone.with(String::is_empty)).then(|| { let x = x2.clone(); view! { <button type="button" on:click=move |_| start(a, x.clone())>{t("Reconnecter", "Reconnect")}</button> } })}
-                    <button type="button" title=t("Un autre terminal sur cette machine", "Another terminal on this machine") on:click=move |_| open(a, x3.machine.clone())>"+"</button>
+                    {move || (!read && st.get() == State::Closed && !down_box.get() && gone.with(String::is_empty)).then(|| { let x = x2.clone(); view! { <button type="button" on:click=move |_| start(a, x.clone())>{t("Reconnecter", "Reconnect")}</button> } })}
+                    {(!read).then(|| view! { <button type="button" title=t("Un autre terminal au même endroit", "Another terminal at the same place") on:click=move |_| match &x3.kind { Kind::Docker(n) => inside(a, x3.machine.clone(), n.clone()), _ => open(a, x3.machine.clone()) }>"+"</button> })}
                     <button type="button" title=t("Réduire, sans couper", "Minimise, without closing") aria-label=t("Réduire", "Minimise") on:click=move |_| small.set(true)>"–"</button>
-                    <button type="button" class="key" title=t("Fermer la session", "Close the session") aria-label=t("Fermer la session", "Close the session") on:click=move |_| end(a, n)>{line(CROSS)}</button>
+                    <button type="button" class="key" title=close aria-label=close on:click=move |_| end(a, n)>{line(CROSS)}</button>
                 </span>
             </div>
             {move || (!gone.with(String::is_empty)).then(|| { let m = m2.clone(); let p = gone.get(); view! { <div class="note row between"><span>{format!("{} : {}", t("Machine", "Machine"), power_word(&p))}</span>
                 {(p == "off").then(|| view! { <button type="button" class="primary" disabled=a.busy on:click=move |_| crate::pages::start_machine(a, m.clone())>{t("Démarrer la machine", "Start the machine")}</button> })}</div> } })}
             {move || err.get().filter(|_| gone.with(String::is_empty)).map(|e| view! { <p class="note bad">{e}</p> })}
-            <div class="screen" id=id(n)></div>
+            {match &x.kind { Kind::Logs(name) => log_view(a, n, x.machine.clone(), name, x.text).into_any(), _ => view! { <div class="screen" id=id(n)></div> }.into_any() }}
         </div>
+    }
+}
+
+fn log_view(a: App, n: usize, machine: String, name: &str, text: RwSignal<String>) -> impl IntoView {
+    let path = logs_path(name);
+    view! {
+        <pre class="logs" id=id(n) tabindex="0">{move || text.with(|v| if v.is_empty() { t("Rien d'écrit.", "Nothing written.").to_owned() } else { v.clone() })}</pre>
+        <div class="win-foot"><span class="muted small">{t("Les 300 dernières lignes", "The last 300 lines")}</span>
+            <span class="row tight">
+                <button type="button" on:click=move |_| leptos::task::spawn_local(async move { let _ = js::copy(&text.get_untracked()).await; a.say(t("Copié", "Copied")); })>{t("Copier", "Copy")}</button>
+                {button(t("Rafraîchir", "Refresh"), "", move || { let (m, p) = (machine.clone(), path.clone()); async move { text.set(text_of(&a.read(&m, &p).await?["logs"])); js::log_end(&id(n)); Ok(()) } })}</span></div>
     }
 }

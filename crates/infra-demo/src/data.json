@@ -565,6 +565,7 @@
              "name": "video_default"
             }
            ],
+           "powers": [],
            "ports": [
             {
              "ip": "0.0.0.0",
@@ -610,6 +611,7 @@
              "name": "video_default"
             }
            ],
+           "powers": [],
            "ports": [
             {
              "ip": "0.0.0.0",
@@ -661,6 +663,7 @@
              "name": "photos_default"
             }
            ],
+           "powers": [],
            "ports": [
             {
              "ip": "0.0.0.0",
@@ -706,6 +709,7 @@
              "name": "photos_default"
             }
            ],
+           "powers": [],
            "ports": [],
            "project": "photos",
            "restarts": 0,
@@ -901,6 +905,7 @@
              "name": "dns_default"
             }
            ],
+           "powers": [],
            "ports": [
             {
              "ip": "0.0.0.0",
@@ -952,6 +957,7 @@
              "name": "notes_default"
             }
            ],
+           "powers": [],
            "ports": [
             {
              "ip": "0.0.0.0",
@@ -997,6 +1003,7 @@
              "name": "notes_default"
             }
            ],
+           "powers": [],
            "ports": [],
            "project": "notes",
            "restarts": 0,
@@ -1328,7 +1335,8 @@
        "zpools": []
       },
       "health": {
-       "actions_enabled": true,
+       "terminal": true,
+      "actions_enabled": true,
        "agent": "tower",
        "arch": "x86_64",
        "audit": {
@@ -1580,6 +1588,7 @@
          "read": null
         }
        ],
+       "powers": [],
        "ports": [
         {
          "name": "bond0",

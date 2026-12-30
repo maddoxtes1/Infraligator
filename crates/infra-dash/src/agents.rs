@@ -8,7 +8,7 @@ use infra_common::hyper::Method;
 use infra_common::hyper::body::Bytes;
 use infra_common::util::{nonce, now};
 use infra_common::{info, x509};
-use infra_proto::action::{DASHBOARD, valid_agent_id};
+use infra_proto::action::{DASHBOARD, valid_agent_id, valid_name};
 use infra_proto::canon::to_canonical;
 use infra_proto::webauthn::sha256;
 use infra_proto::{b64, hex, unb64};
@@ -58,6 +58,12 @@ pub async fn call(app: &App, m: &Value, method: Method, path: &str, body: Body, 
     c.send(&app.pki.trust(m["id"].as_str().unwrap_or(""))).await
 }
 
+/// Un tuyau vers l'agent, pour le terminal d'un docker.
+#[cfg(feature = "ssh-terminal")]
+pub async fn pipe(app: &App, m: &Value, path: &str, headers: Vec<(&'static str, String)>) -> Result<infra_common::hyper::upgrade::Upgraded, BoxError> {
+    infra_common::http::open_pipe(&url(m, path), &app.pki.trust(m["id"].as_str().unwrap_or("")), headers).await
+}
+
 impl Enrollments {
     /// Crée la machine et renvoie la commande à lancer dessus.
     pub fn create(&self, app: &App, b: &Value, dash_ip: &str) -> Result<Value, BoxError> {
@@ -76,6 +82,13 @@ impl Enrollments {
         if !(1..=65535).contains(&port) {
             return Err("bad_port".into());
         }
+        // Compte du terminal web, préparé par la même commande. Il finit dans une
+        // ligne lancée en root : rien d'autre qu'un nom de compte.
+        let term = match b["terminal"].as_str().unwrap_or("") {
+            "" => String::new(),
+            u if valid_name(u) && u != "root" && u.as_bytes()[0].is_ascii_lowercase() && ["debian", "other"].contains(&mode) => format!(" --terminal {u}"),
+            _ => return Err("bad_user".into()),
+        };
         match app.db.one("SELECT state FROM machines WHERE id=?1", [id])? {
             Some(m) if m["state"] != "pending" && b["reenroll"] != true => return Err("exists".into()),
             _ => {}
@@ -91,7 +104,7 @@ impl Enrollments {
         let force = if b["reenroll"] == true { " --force" } else { "" };
         // Le jeton passe par l'environnement : les arguments d'un programme sont
         // visibles de tous les comptes de la machine.
-        let enroll = format!("enroll --ca SHA256:{} --listen {listen} --from {dash_ip} --mode {mode}{force}", app.pki.ca_fingerprint());
+        let enroll = format!("enroll --ca SHA256:{} --listen {listen} --from {dash_ip} --mode {mode}{force}{term}", app.pki.ca_fingerprint());
         let v4 = addr.parse::<Ipv4Addr>().ok().zip(dash_ip.parse::<Ipv4Addr>().ok());
         // Un ancien agent occupe déjà le port : on ne sait l'arrêter qu'avec systemd.
         let one = v4
@@ -108,7 +121,7 @@ impl Enrollments {
                 c
             });
         Ok(
-            json!({"command": format!("{FORGET}infra-agent {enroll} --token {t}"), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, !force.is_empty()), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
+            json!({"command": format!("{FORGET}infra-agent {enroll} --token {t}"), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, &format!("{force}{term}")), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
         )
     }
 
@@ -328,6 +341,13 @@ fn after(app: &App, m: &Value, d: &Map<String, Value>) {
                 app.metric(format!("agent:{id}:box:{n}:{s}"), v);
             }
         }
+    }
+    // SSH installé après l'enrôlement : sa clé arrive par le canal chiffré de
+    // l'agent. Une clé déjà connue n'est jamais remplacée ici.
+    if m["ssh_host_key"].as_str().unwrap_or("").is_empty()
+        && let Some(k) = h["ssh_host_key"].as_str().filter(|k| k.starts_with("ssh-ed25519 ") && k.len() < 200)
+    {
+        let _ = app.db.run("UPDATE machines SET ssh_host_key=?2 WHERE id=?1 AND COALESCE(ssh_host_key,'')=''", (id, k));
     }
     // Journal de l'agent : il ne peut que grandir. Sinon il a été touché.
     let (seq, hash) = (h["audit"]["seq"].as_i64().unwrap_or(0), h["audit"]["hash"].as_str().unwrap_or(""));

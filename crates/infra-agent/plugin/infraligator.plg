@@ -1,10 +1,10 @@
 <?xml version='1.0' standalone='yes'?>
-<!-- Apache-2.0 AND LicenseRef-Commons-Clause. Écrit par infra-agent @VERSION@.
+<!-- Apache-2.0 AND LicenseRef-Commons-Clause. Écrit par infra-agent @SHOWN@.
      Pas de pluginURL : Unraid ne vérifie pas la signature du projet. Les mises à
      jour passent par le dashboard, qui la vérifie, et l'agent la revérifie. -->
-<PLUGIN name="infraligator" author="Infraligator" version="@VERSION@" min="6.12.0" launch="Settings/Infraligator" icon="infraligator.png">
+<PLUGIN name="infraligator" author="Infraligator" version="@SHOWN@" min="6.12.0" launch="Settings/Infraligator" icon="infraligator.png">
 <CHANGES>
-### @VERSION@
+### @SHOWN@
 - Voir la page « Versions » du dashboard. See the "Versions" page of the dashboard.
 </CHANGES>
 <FILE Name="/boot/config/plugins/infraligator/infra-agent-@VERSION@">

@@ -70,7 +70,7 @@ fn current(images: &mut Value, machine: &str, hit: impl Fn(&Value) -> bool) {
 }
 
 fn container(name: &str, image: &str, stack: &str, port: Option<(i64, i64)>) -> Value {
-    json!({"digests": [], "exit_code": 0, "health": null, "id": &hex(&sha256(name.as_bytes()))[..12], "image": image, "image_id": "", "local_image": false, "mounts": [], "name": name, "network_mode": format!("{stack}_default"),
+    json!({"digests": [], "exit_code": 0, "health": null, "id": &hex(&sha256(name.as_bytes()))[..12], "image": image, "image_id": "", "local_image": false, "mounts": [], "name": name, "network_mode": format!("{stack}_default"), "powers": [],
         "networks": [{"ip": "172.30.0.2", "name": format!("{stack}_default")}], "ports": port.map(|(a, b)| json!({"ip": "0.0.0.0", "private": b, "proto": "tcp", "public": a})).into_iter().collect::<Vec<_>>(),
         "project": stack, "restarts": 0, "service": name, "started_at": null, "state": "running", "status": "Up 2 seconds", "restart_policy": "unless-stopped", "cpu_milli": 0, "mem_max": 0, "size": 120_000_000, "usage": {"cpu_permille": 4, "mem": 60_000_000, "mem_limit": 8_000_000_000_i64, "net": 0}, "working_dir": format!("/opt/{stack}")})
 }
@@ -150,11 +150,12 @@ impl State {
         let at = d["session"]["now"].as_i64().unwrap_or(0);
         shift(&mut d, at, now() - at);
         d["overview"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+        d["overview"]["verified"] = json!([env!("CARGO_PKG_VERSION")]);
         d["overview"]["icons"] = json!({});
         let rel: Value = serde_json::from_str(include_str!("../../../deploy/versions.json")).unwrap_or_default();
         let agent = json!({"version": env!("CARGO_PKG_VERSION"), "sha256": "0".repeat(64), "minisig": "signature de test"});
         d["releases"] = json!({
-            "source": "url", "key": true, "auto": true, "checked": now() - 5400, "error": null, "latest": env!("CARGO_PKG_VERSION"), "releases": rel["releases"],
+            "source": "url", "key": true, "auto": true, "test": false, "testing": false, "withdrawn": [], "checked": now() - 5400, "error": null, "latest": env!("CARGO_PKG_VERSION"), "releases": rel["releases"],
             "dashboard": {"version": env!("CARGO_PKG_VERSION"), "can": true, "docker": false, "last": null},
             "agents": {"x86_64": agent, "aarch64": agent},
         });
@@ -790,6 +791,8 @@ impl State {
                 }
                 return Ok(json!({"terminal": "apercu", "params": {"user": u, "pubkey": "ssh-ed25519 AAAA-cle-de-test"}}));
             }
+            ("POST", ["machines", _, "shell"]) => return Ok(json!({"terminal": "unraid", "params": {"ticket": "0".repeat(64)}})),
+            ("POST", ["machines", _, "shell", _]) => return Ok(json!({"terminal": "docker", "params": {"ticket": "0".repeat(64)}})),
             ("POST", ["machines", id, "ssh"]) => {
                 self.start(id, &b["envelope"])?;
                 return ok();

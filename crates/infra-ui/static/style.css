@@ -259,3 +259,6 @@ label.check.gone>span:nth-of-type(1){flex:1;min-width:0;overflow-wrap:anywhere}l
 .apps-top{flex-wrap:nowrap;margin-bottom:8px}.apps-top select{width:auto}.apps.shelf{max-height:58vh;overflow:auto;margin:10px 0}.apps .ico{flex:none}
 @media(max-width:700px){.apps-top{flex-wrap:wrap}.apps.shelf{max-height:none}}
 .its-agent .row { margin-top: 12px; }
+.drawer>.tools{gap:6px}.drawer>.tools .tight{gap:4px}.drawer>.tools :is(button,.btn):not(.key){padding-inline:11px;font-size:.95rem}.drawer>.row:is(.acts,.tools):not(:has(button,a)){display:none}.drawer>.acts:has(button)+.tools{border-top:1px solid var(--grid);padding-top:12px}
+.trends{display:grid;gap:12px}.trends h3{margin:0}.trends select{width:auto;min-height:34px;padding-block:2px}.trends .card.chart{--high:84px;padding:0;margin:0;border:0;background:none;box-shadow:none;min-width:0}.trends .chart h2{font-size:.93rem;font-weight:600;color:var(--ink2);margin:0 0 4px}.trends .plot{padding-left:4.4em}.trends .plot .y{width:3.9em}.trends .plot svg{height:var(--high)}.trends .chart details{display:none}
+.win>.logs{flex:1;min-height:0;margin:0;border-radius:0;overflow:auto;max-height:none}.win-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px}

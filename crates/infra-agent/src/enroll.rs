@@ -32,6 +32,8 @@ pub struct Args {
     pub mode: Mode,
     pub etc: PathBuf,
     pub force: bool,
+    /// Compte du terminal web, à préparer en même temps.
+    pub terminal: Option<String>,
     /// Faux dans les tests : n'installe ni utilisateur ni service.
     pub system: bool,
 }
@@ -77,6 +79,14 @@ pub async fn run(a: Args) -> Result<(), BoxError> {
         } else if a.mode == Mode::Unraid {
             install::stop_unraid().await;
         }
+    }
+    // Avant tout échange : la clé de `sshd` part vers le dashboard avec le reste.
+    let mut terminal = a.terminal.clone().filter(|_| a.system);
+    if let Some(u) = &terminal
+        && let Err(e) = install::sshd_install(a.mode, u).await
+    {
+        println!("\nTerminal laissé de côté : {e}\nLa machine se relie quand même.\n");
+        terminal = None;
     }
     let key = Key::generate();
     let own = x509::issue(("infra-agent", &key), "infra-agent", key.public(), Usage::Server, &[], &[], now() - 300, now() + 3600)?;
@@ -127,6 +137,12 @@ pub async fn run(a: Args) -> Result<(), BoxError> {
     if s.a.system {
         // Le port doit être libre pour l'agent.
         drop(l);
+        if let Some(u) = &terminal {
+            let at = s.a.etc.join("config.json");
+            if let Err(e) = install::sshd_setup(&Config::load(&at)?, &at, u).await {
+                println!("\nTerminal non activé : {e}");
+            }
+        }
         install::start(s.a.mode).await?;
         if s.a.mode == Mode::Other {
             return Ok(());
@@ -143,6 +159,12 @@ pub async fn run(a: Args) -> Result<(), BoxError> {
         }
     }
     Ok(())
+}
+
+/// La clé publique de `sshd`, pour que le dashboard sache à qui il parle.
+pub fn host_key() -> Option<String> {
+    let k = std::fs::read_to_string("/etc/ssh/ssh_host_ed25519_key.pub").ok()?;
+    Some(k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
 }
 
 /// Dit quoi faire quand le port ou l'adresse ne convient pas.
@@ -212,7 +234,7 @@ impl Session {
         let na = nonce();
         let pk = b64(self.key.public());
         let info = to_canonical(&json!({"mode": self.a.mode, "hostname": std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim(), "version": env!("CARGO_PKG_VERSION"),
-            "ssh_host_key": std::fs::read_to_string("/etc/ssh/ssh_host_ed25519_key.pub").ok().map(|k| k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))}))
+            "ssh_host_key": host_key()}))
         .map_err(|_| "canonisation")?;
         let tag = mac(&self.a.token, &["agent", nd, &na, &pk, &info, ca, &self.own_fp]);
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

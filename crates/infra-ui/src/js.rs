@@ -76,6 +76,8 @@ extern "C" {
     pub async fn term_open(id: &str, url: &str, cb: &Closure<dyn FnMut(String)>) -> Result<JsValue, JsValue>;
     pub fn term_close(id: &str);
     pub fn term_focus(id: &str);
+    /// Descend les journaux à leur dernière ligne.
+    pub fn log_end(id: &str);
     #[wasm_bindgen(catch)]
     pub async fn image_file(id: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]

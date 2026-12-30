@@ -27,6 +27,8 @@ $ig = function ($fr, $en) use ($ig_fr) { echo htmlspecialchars($ig_fr ? $fr : $e
     <button type="button" data-do="stop" id="ig-stop" hidden><?php $ig('Arrêter', 'Stop'); ?></button>
     <button type="button" data-do="actions-on" id="ig-on" hidden><?php $ig('Permettre les actions signées', 'Allow signed actions'); ?></button>
     <button type="button" data-do="actions-off" id="ig-off" hidden><?php $ig('Repasser en lecture seule', 'Back to read only'); ?></button>
+    <button type="button" data-do="terminal-on" id="ig-ton" hidden><?php $ig('Permettre le terminal', 'Allow the terminal'); ?></button>
+    <button type="button" data-do="terminal-off" id="ig-toff" hidden><?php $ig('Fermer le terminal', 'Turn off the terminal'); ?></button>
     <button type="button" data-do="log"><?php $ig('Voir le journal', 'Show the log'); ?></button>
     <p id="ig-msg" role="alert"></p>
     <pre id="ig-log" hidden></pre>
@@ -53,9 +55,10 @@ $ig = function ($fr, $en) use ($ig_fr) { echo htmlspecialchars($ig_fr ? $fr : $e
     el('state').textContent = !s.linked ? t('Pas encore relié', 'Not connected yet') : s.running ? t('En marche', 'Running') : s.stopped ? t('Arrêté par toi', 'Stopped by you') : t('Arrêté', 'Stopped');
     el('version').textContent = s.version;
     el('dash').textContent = s.linked ? s.dashboard.join(', ') + ' → ' + s.listen : '-';
-    el('rights').textContent = !s.linked ? '-' : s.actions ? t('Lire, et agir avec ta signature', 'Read, and act with your signature') : t('Lire seulement', 'Read only');
+    el('rights').textContent = !s.linked ? '-' : s.actions ? t('Lire, et agir avec ta signature', 'Read, and act with your signature') + (s.terminal ? t(', terminal compris', ', terminal included') : '') : t('Lire seulement', 'Read only');
     el('start').hidden = !s.linked || s.running; el('stop').hidden = !s.linked || !s.running;
     el('on').hidden = !s.linked || s.actions; el('off').hidden = !s.linked || !s.actions;
+    el('ton').hidden = !s.linked || !s.actions || s.terminal; el('toff').hidden = !s.linked || !s.terminal;
     el('route').hidden = !s.route;
     el('route').textContent = s.route ? t('Attention : ce serveur joint le dashboard par une route qu’Unraid oublie au redémarrage. Ajoute cette ligne à la fin de /boot/config/go : ', 'Warning: this server reaches the dashboard through a route that Unraid forgets on reboot. Add this line at the end of /boot/config/go: ') + s.route : '';
     el('join-title').textContent = s.linked ? t('Relier de nouveau, ou à un autre dashboard', 'Connect again, or to another dashboard') : t('Relier au dashboard', 'Connect to the dashboard');
@@ -73,6 +76,7 @@ $ig = function ($fr, $en) use ($ig_fr) { echo htmlspecialchars($ig_fr ? $fr : $e
   };
   document.querySelectorAll('#ig [data-do]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.do === 'actions-on' && !confirm(t('Le dashboard pourra agir sur les conteneurs et la parité, et mettre l’agent à jour. Chaque action demandera ta signature.', 'The dashboard will be able to act on containers and parity, and update the agent. Each action will need your signature.'))) return;
+    if (b.dataset.do === 'terminal-on' && !confirm(t('Un terminal donne tous les droits sur ce serveur. Chaque ouverture demandera ta clé, puis le mot de passe root d’Unraid. Si quelqu’un contrôlait le dashboard pendant que tu t’en sers, il pourrait voir et taper avec toi. Continuer ?', 'A terminal gives full rights on this server. Each opening will ask for your key, then the Unraid root password. If someone controlled the dashboard while you use it, they could see and type along with you. Continue?'))) return;
     run(b.dataset.do);
   }));
   el('join').addEventListener('click', () => {

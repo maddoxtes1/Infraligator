@@ -10,6 +10,7 @@ use crate::{docker, erase, exec, recipe, sshkeys, stacks, unraid};
 use infra_common::audit::Audit;
 use infra_common::http::{Body, BoxError, ReadError, json_response, next_chunk, query, read_body, serve};
 use infra_common::hyper::body::Incoming;
+use infra_common::hyper::header::HeaderValue;
 use infra_common::hyper::{Method, Request, Response, StatusCode};
 use infra_common::tls::{self, ReloadableCert};
 use infra_common::util::{mkdir, now, write_atomic};
@@ -33,8 +34,10 @@ pub struct Agent {
     etc: PathBuf,
     nonces: Nonces,
     passes: crate::folders::Passes,
+    shells: crate::shell::Shells,
     browsing: Arc<Semaphore>,
     audit: Audit,
+    chain: crate::chain::Chain,
     sampler: Sampler,
     smart: Smart,
     cert: Arc<ReloadableCert>,
@@ -62,7 +65,7 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
     }
     let etc = config_path.parent().ok_or("chemin de config")?.to_path_buf();
     mkdir(&cfg.state_dir, 0o700)?;
-    for d in ["spool", "jobs", "pending", "tls"] {
+    for d in ["spool", "jobs", "pending", "tls", "shells"] {
         mkdir(&cfg.state_dir.join(d), 0o700)?;
     }
     load_signers(&etc).map_err(|e| format!("signers.json : {e}"))?;
@@ -75,11 +78,14 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
     };
     let (cert, key) =
         load(&cfg.state_dir.join("tls")).or_else(|| load(&etc.join("tls"))).ok_or("aucun certificat valide : relancer « infra-agent enroll --force »")?;
+    let (audit, chain) = crate::chain::open(&cfg, &etc)?;
     let agent = Arc::new(Agent {
         nonces: Nonces::open(&cfg.state_dir.join("nonces"))?,
         passes: crate::folders::Passes::default(),
+        shells: crate::shell::Shells::default(),
         browsing: Arc::new(Semaphore::new(4)),
-        audit: Audit::open(&cfg.log_dir)?,
+        audit,
+        chain,
         sampler: Sampler::default(),
         smart: Smart::default(),
         cert: ReloadableCert::new(&cert, &key)?,
@@ -102,7 +108,18 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
             tokio::spawn(agent.clone().follow(v));
         }
     }
+    {
+        let c = cfg.clone();
+        tokio::spawn(async move { crate::shell::sweep(&c).await });
+    }
     if cfg.mode == Mode::Unraid {
+        let a = agent.clone();
+        tokio::spawn(async move {
+            loop {
+                a.chain.save(&a.audit);
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
         let a = agent.clone();
         tokio::spawn(async move {
             loop {
@@ -126,7 +143,10 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     loop {
         let (tcp, peer) = tokio::select! {
-            _ = term.recv() => return Ok(()),
+            _ = term.recv() => {
+                agent.chain.save(&agent.audit);
+                return Ok(());
+            }
             r = listener.accept() => match r {
                 Ok(x) => x,
                 Err(e) => { warn!("accept", "error": e.to_string()); tokio::time::sleep(Duration::from_millis(200)).await; continue; }
@@ -144,7 +164,7 @@ pub async fn run(config_path: &Path) -> Result<(), BoxError> {
                 Ok(Ok(t)) => {
                     let h = move |r| agent.clone().handle(r);
                     // Durée totale bornée : assez pour envoyer une grosse image.
-                    let _ = tokio::time::timeout(Duration::from_secs(1800), serve(t, h, false)).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(1800), serve(t, h, true)).await;
                 }
                 Ok(Err(e)) => warn!("mTLS refusé", "ip": peer.ip().to_string(), "error": e.to_string()),
                 Err(_) => {}
@@ -190,6 +210,7 @@ impl Agent {
                 Ok(b) => self.cert_finish(&b),
                 Err(_) => err(StatusCode::BAD_REQUEST, "requête illisible"),
             },
+            (&Method::GET, ["v1", "shell"]) => self.shell(req).await,
             (&Method::GET, ["v1", ..]) => self.read(&req, &path, &segs).await,
             _ => err(StatusCode::NOT_FOUND, "inconnu"),
         }
@@ -334,7 +355,7 @@ impl Agent {
             "actions_enabled": cfg.actions_enabled, "remote_update": privileged::remote_update(cfg.mode), "update_readonly": true, "copy_first": true, "unraid_edit": crate::tower::able(cfg),
             "audit": {"seq": seq, "hash": hash, "size": self.audit.size()}, "sig_failures": self.sig_failures.load(Ordering::Relaxed), "started": self.started,
             "cert_not_after": *self.not_after.lock().unwrap_or_else(|e| e.into_inner()),
-            "signers": keys, "policy": signers.policy, "config": cfg.tunable, "open_stacks": stacks::open_to_terminal(cfg),
+            "signers": keys, "policy": signers.policy, "config": cfg.tunable, "terminal": cfg.terminal && cfg.mode == Mode::Unraid, "ssh_host_key": crate::enroll::host_key(), "open_stacks": stacks::open_to_terminal(cfg),
         })
     }
 
@@ -394,9 +415,25 @@ impl Agent {
                 Err(e) => err(StatusCode::CONFLICT, &e.to_string()),
             };
         }
+        if a.action == "host.shell" {
+            let r = if a.target == cfg.agent_id { self.shells.authorize_host(&cfg, &a.params, &v.key_id) } else { Err("cible".into()) };
+            let _ = self.log(&entry, if r.is_ok() { "done" } else { "failed" }, None);
+            return match r {
+                Ok(v) => ok(&json!({"job": a.nonce, "state": "done", "result": v})),
+                Err(e) => err(StatusCode::CONFLICT, &e.to_string()),
+            };
+        }
         if a.action.starts_with("container.") && !docker::exists(&cfg.docker_socket, &a.target).await {
             let _ = self.log(&entry, "failed", None);
             return err(StatusCode::NOT_FOUND, "conteneur inconnu");
+        }
+        if a.action == "container.shell" {
+            let r = self.shells.authorize(&cfg, &a.target, &a.params, &v.key_id).await;
+            let _ = self.log(&entry, if r.is_ok() { "done" } else { "failed" }, None);
+            return match r {
+                Ok(v) => ok(&json!({"job": a.nonce, "state": "done", "result": v})),
+                Err(e) => err(StatusCode::CONFLICT, &e.to_string()),
+            };
         }
         let job = a.nonce.clone();
         let _ = write_job(&cfg.state_dir.join("jobs"), &a, "running", now(), &Value::Null, "");
@@ -546,6 +583,49 @@ impl Agent {
             return err(StatusCode::BAD_REQUEST, &e.to_string());
         }
         self.execute(env, v, signers).await
+    }
+
+    /// Le terminal d'Unraid ou d'un docker, une fois sa signature acceptée. Le ticket prouve
+    /// que c'est bien la session signée.
+    async fn shell(self: Arc<Self>, mut req: Request<Incoming>) -> Reply {
+        let cfg = self.config();
+        if !cfg.actions_enabled {
+            return err(StatusCode::FORBIDDEN, "machine en lecture seule");
+        }
+        let ticket = req.headers().get(infra_proto::TICKET_HEADER).and_then(|h| h.to_str().ok()).unwrap_or("").to_owned();
+        let o = match self.shells.open(&cfg, &ticket).await {
+            Ok(o) => o,
+            Err(e) => return err(StatusCode::CONFLICT, &e.to_string()),
+        };
+        let entry = json!({"action": if o.host { "host.shell" } else { "container.shell" }, "target": o.name, "key": o.key});
+        let up = infra_common::hyper::upgrade::on(&mut req);
+        let start = now();
+        tokio::spawn(async move {
+            // Sans réponse, le tuyau se ferme et le shell avec lui.
+            let why = match tokio::time::timeout(Duration::from_secs(20), up).await {
+                Ok(Ok(io)) => {
+                    let _ = self.log(&entry, "open", None);
+                    let (me, host) = (self.clone(), o.host);
+                    let still = move || {
+                        let c = me.config();
+                        c.actions_enabled && (!host || c.terminal)
+                    };
+                    o.relay(infra_common::http::io(io), still).await
+                }
+                _ => {
+                    o.give_up().await;
+                    "failed"
+                }
+            };
+            let _ = self.log(&entry, why, Some(now() - start));
+        });
+        let mut r = json_response(StatusCode::SWITCHING_PROTOCOLS, &Value::Null);
+        *r.body_mut() = Body::empty();
+        r.headers_mut().clear();
+        for (k, v) in [("connection", "Upgrade"), ("upgrade", "infra-shell")] {
+            r.headers_mut().insert(k, HeaderValue::from_static(v));
+        }
+        r
     }
 
     /// Renouvellement : la nouvelle clé est générée ici et ne sort jamais.

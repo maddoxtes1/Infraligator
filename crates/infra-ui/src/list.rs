@@ -507,8 +507,8 @@ pub fn key_button(d: &'static str, title: &'static str, name: String, class: &'s
         .into_any()
 }
 
-/// Haut du panneau de droite. `extra` : boutons propres à cette ligne.
-pub fn drawer_head(l: List, key: &str, power: Power, more: AnyView) -> AnyView {
+/// Haut du panneau de droite : allumer, éteindre et `first` ; dessous, `more`.
+pub fn drawer_head(l: List, key: &str, power: Power, first: AnyView, more: AnyView) -> AnyView {
     let k = StoredValue::new(key.to_owned());
     let r = Memo::new(move |_| k.with_value(|k| l.row(k)));
     let a = app();
@@ -516,8 +516,9 @@ pub fn drawer_head(l: List, key: &str, power: Power, more: AnyView) -> AnyView {
         <div class="row between"><div class="who">{move || r.with(|r| r.as_ref().map(|r| crate::images::icon_button(a, r.icon.0.clone(), r.icon.1.clone(), r.name.clone(), |a| a.close())))}<h2>{move || r.with(|r| r.as_ref().map(|r| r.name.clone()))}</h2></div>
             <button type="button" class="key" aria-label=t("Fermer", "Close") title=t("Fermer", "Close") on:click=move |_| l.open.set(None)>{icon(CROSS)}</button></div>
         <div class="row"><span>{move || match k.with_value(|k| l.doing.with(|d| d.get(k).copied())) { Some(w) => Some(state_view(State::Wait, w)), None => r.with(|r| r.as_ref().map(|r| state_view(r.state, &r.word))) }}</span><span class="muted small cut">{move || r.with(|r| r.as_ref().map(|r| r.sub.clone()))}</span></div>
-        <div class="row">{move || { let can = r.with(|r| r.as_ref().map_or([false; 3], |r| r.can)); let busy = k.with_value(|k| l.doing.with(|d| d.contains_key(k)));
-            verbs().into_iter().enumerate().filter(|(i, _)| can[*i]).map(|(_, (op, n))| view! { <button type="button" class:primary=op == "start" class:danger=op == "stop" disabled=move || busy || a.busy.get() on:click=move |_| power.run((vec![k.get_value()], op))>{n}</button> }).collect_view() }}{more}</div>
+        <div class="row acts">{move || { let can = r.with(|r| r.as_ref().map_or([false; 3], |r| r.can)); let busy = k.with_value(|k| l.doing.with(|d| d.contains_key(k)));
+            verbs().into_iter().enumerate().filter(|(i, _)| can[*i]).map(|(_, (op, n))| view! { <button type="button" class:primary=op == "start" class:danger=op == "stop" disabled=move || busy || a.busy.get() on:click=move |_| power.run((vec![k.get_value()], op))>{n}</button> }).collect_view() }}{first}</div>
+        <div class="row tools">{more}</div>
     }.into_any()
 }
 

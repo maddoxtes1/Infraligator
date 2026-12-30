@@ -16,6 +16,7 @@ pub mod service;
 pub mod show;
 pub mod signers;
 pub mod state;
+pub mod version;
 pub mod yaml;
 
 #[cfg(feature = "verify")]
@@ -32,6 +33,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Taille maximum d'une requête normale (hors envoi de fichier).
 pub const MAX_REQUEST: usize = 64 * 1024;
+/// Ticket à usage unique d'un terminal de docker.
+pub const TICKET_HEADER: &str = "x-infra-ticket";
 /// En-tête qui transporte une enveloppe signée pour les lectures.
 pub const AUTH_HEADER: &str = "x-infra-auth";
 

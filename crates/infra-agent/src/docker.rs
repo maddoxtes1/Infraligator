@@ -74,6 +74,8 @@ pub async fn containers(sock: &Path) -> Result<Vec<Value>, BoxError> {
             "networks": networks,
             "network_mode": i["HostConfig"]["NetworkMode"],
             "mounts": mounts,
+            // Vide : un terminal peut s'y ouvrir. Sinon, pourquoi pas.
+            "powers": crate::shell::powers(&i),
             "project": l["com.docker.compose.project"],
             "service": l["com.docker.compose.service"],
             "working_dir": l["com.docker.compose.project.working_dir"],

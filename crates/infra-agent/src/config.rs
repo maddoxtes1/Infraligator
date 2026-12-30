@@ -47,6 +47,9 @@ pub struct Config {
     pub dockerman: PathBuf,
     /// Interrupteur local : faux = lecture seule, quoi que dise le dashboard.
     pub actions_enabled: bool,
+    /// Terminal d'Unraid : permis par sa page, jamais à distance.
+    #[serde(default)]
+    pub terminal: bool,
     #[serde(flatten)]
     pub tunable: Tunable,
 }

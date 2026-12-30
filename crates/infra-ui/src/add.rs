@@ -21,6 +21,9 @@ struct New {
     mode: Text,
     port: Text,
     again: RwSignal<bool>,
+    /// SSH préparé par la même commande, et avec quel compte.
+    ssh: RwSignal<bool>,
+    who: Text,
     /// VM Proxmox choisie : (instance, numéro, nom).
     vm: RwSignal<Option<(i64, i64, String)>>,
     /// (commande unique, commande si le fichier est déjà là).
@@ -46,6 +49,8 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             mode: s(if ["unraid", "other"].contains(&kind) { kind } else { "debian" }),
             port: s("8130"),
             again: RwSignal::new(false),
+            ssh: RwSignal::new(false),
+            who: RwSignal::new("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(None),
             cmd: RwSignal::new(None),
@@ -94,6 +99,8 @@ pub fn on_proxmox(a: App, i: &Value) {
             mode: s("proxmox".into()),
             port: s(known("port").unwrap_or_else(|| "8130".into())),
             again: RwSignal::new(old.is_some()),
+            ssh: RwSignal::new(false),
+            who: s("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(i["id"].as_i64()),
             cmd: RwSignal::new(None),
@@ -202,6 +209,13 @@ fn steps(a: App, n: New) -> impl IntoView {
             {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}
             <p class="small muted">{t("Celle que le serveur du dashboard peut joindre.", "The one the dashboard's server can reach.")}</p>
             {n.pve.get_untracked().is_none().then(|| select("Type", n.mode, vec![("debian".into(), t("Linux avec Docker (Debian)", "Linux with Docker (Debian)").into()), ("unraid".into(), "Unraid".into()), ("other".into(), t("Autre Linux", "Other Linux").into())]))}
+            {move || ["debian", "other"].contains(&n.mode.get().as_str()).then(|| view! {
+                {check(t("Installer aussi SSH, pour le terminal du dashboard", "Also install SSH, for the dashboard's terminal"), n.ssh)}
+                {move || n.ssh.get().then(|| view! {
+                    {field(t("Compte du terminal", "Terminal account"), n.who, "text", "infra")}
+                    <p class="small muted">{t("Le compte est créé s'il n'existe pas, et le serveur SSH installé s'il manque (il faut alors Internet). Aucun mot de passe n'est accepté : seul le dashboard y entre, avec ta clé à chaque fois. « su - » y demande ensuite le mot de passe root.", "The account is created if it does not exist, and the SSH server installed if missing (this needs the Internet). No password is accepted: only the dashboard gets in, with your key each time. \"su -\" then asks for the root password.")}</p>
+                })}
+            })}
             <details><summary>{t("Options avancées", "Advanced options")}</summary>
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
@@ -236,7 +250,6 @@ fn steps(a: App, n: New) -> impl IntoView {
                     {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; a.close(); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
                     {button(t("Ils sont identiques", "They match"), "primary", move || confirm(a, n))}
                 </div> }.into_any())}</section>
-            {n.pve.get_untracked().is_none().then(|| view! { <details><summary>{t("Terminal dans le dashboard (option)", "Terminal in the dashboard (optional)")}</summary><p class="small">{t("Une fois la machine reliée, lance ceci dessus, en root, avec ton compte normal :", "Once the machine is connected, run this on it, as root, with your normal account:")}</p><pre>"infra-agent sshd-setup UTILISATEUR"</pre></details> })}
         </div></div>
         <div class="tpl-foot"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button></div>
     }
@@ -261,7 +274,8 @@ fn plugin(a: App, n: New) -> impl IntoView {
 }
 
 async fn create(a: App, n: New) -> Res<()> {
-    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": n.mode.get_untracked(), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked()});
+    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": n.mode.get_untracked(), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked(),
+        "terminal": if n.ssh.get_untracked() && ["debian", "other"].contains(&n.mode.get_untracked().as_str()) { n.who.get_untracked().trim().to_owned() } else { String::new() }});
     let r = a.config("POST", "/api/machines", b).await?;
     n.plug.set((text_of(&r["code"]), r["plugin"].as_str().map(str::to_owned)));
     n.cmd.set(Some((r["online"].as_str().map(str::to_owned), r["install"].as_str().map(str::to_owned), text_of(&r["command"]))));

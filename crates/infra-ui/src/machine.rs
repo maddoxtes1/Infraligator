@@ -6,7 +6,7 @@ use crate::js;
 use crate::list::{List, Power, drawer_head};
 use crate::pages::audit_table;
 use crate::text::{explain, span, t, word};
-use crate::widgets::{Text, act, area, badge, button, check, curves, field, follow, footer, free, groups, meter, open_modal, panel, select, used, when};
+use crate::widgets::{Text, act, area, badge, button, check, field, follow, footer, free, groups, meter, open_modal, panel, select, trends, used, when};
 use infra_proto::envelope::Envelope;
 use leptos::prelude::*;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
     let name = text_of(&v["name"]);
     let (n1, n2) = (name.clone(), name.clone());
     if v["state"] != "active" {
-        return view! { {drawer_head(l, &id(), go, gone)}
+        return view! { {drawer_head(l, &id(), go, ().into_any(), gone)}
             <p class="note">{t("Cette machine n'est pas enrôlée. Ajoute-la de nouveau avec le même identifiant, ou retire-la.", "This machine is not enrolled. Add it again with the same identifier, or remove it.")}</p> }
         .into_any();
     }
@@ -29,22 +29,23 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
     let off = Memo::new(move |_| power.with(|p| p == "off"));
     let unraid_on = v["mode"] == "unraid";
     let host_on = v["mode"] == "proxmox";
+    let on = Memo::new(move |_| power.with(|p| p == "on"));
+    let first =
+        (move || (on.get() && !host_on).then(|| view! { <button type="button" on:click=move |_| crate::term::open(a, id())>"Terminal"</button> })).into_any();
     let more = view! {
-        {move || (!off.get()).then(|| { let (n0, n1, n2) = (n1.clone(), n1.clone(), n2.clone()); view! {
-            {(!host_on).then(|| view! { <button type="button" on:click=move |_| crate::term::open(a, id())>"Terminal"</button> })}
+        <button type="button" on:click=move |_| settings(a, id())>"Config"</button>
+        {move || (!off.get()).then(|| { let (n1, n2) = (n1.clone(), n2.clone()); view! {
             {move || m.with(|m| crate::docker::off(m).is_none()).then(|| view! { <a class="btn" href=format!("/docker/{}", id())>{t("Voir ses dockers", "See its containers")}</a> })}
-            <button type="button" on:click=move |_| curves(a, n0.clone(), charts(&id(), &m.get_untracked()))>{t("Courbes", "Charts")}</button>
             <button type="button" on:click=move |_| log(a, id(), n2.clone())>{t("Journal", "Log")}</button>
             {unraid_on.then(|| { let n3 = n1.clone(); view! { <button type="button" on:click=move |_| crate::home::pin(a, format!("agent:{}", id()), n3.clone())>{t("Mettre sur l'accueil", "Put on home page")}</button> } })}
         } })}
-        <button type="button" on:click=move |_| settings(a, id())>"Config"</button>
         {gone}
     }
     .into_any();
     // Ce qui ne bouge pas à chaque relevé : un détail déplié le reste.
     let calm = Memo::new(move |_| m.with(calm_of));
     view! {
-        {drawer_head(l, &id(), go, more)}
+        {drawer_head(l, &id(), go, first, more)}
         {move || m.with(|m| (m["power"] == "mute").then(|| m["live"]["error"].as_str().map(|e| view! { <p class="note bad">{explain(e)}{m["live"]["last_ok"].as_i64().filter(|t| *t > 0).map(|x| format!(" · {} {}", t("dernières données :", "last data:"), when(&json!(x))))}</p> })))}
         {move || power.with(|p| ["off", "starting", "stopping", "restarting"].contains(&p.as_str()).then(|| view! { <p class="note">{match p.as_str() {
             "off" => t("Machine arrêtée. Ses chiffres et ses dockers reviendront quand elle sera démarrée.", "Machine off. Its numbers and containers come back once it is started."),
@@ -62,6 +63,7 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
                 <p class="small muted">{s["uptime"].as_i64().map(|u| format!("{} {}", t("En marche depuis", "Up for"), span(u)))}{s["load"].as_array().map(|l| format!(" · {} {}", t("charge", "load"), l.iter().map(text_of).collect::<Vec<_>>().join(" ")))}</p>
             }
         })}</section>
+        {trends(charts(&id(), &v))}
         {move || power.with(|p| p == "on" || p == "mute").then(|| calm.with(|c| calm_view(a, id(), c)))}
         <section>{given}</section>
     }
@@ -136,7 +138,7 @@ fn calm_view(a: App, id: String, c: &Value) -> impl IntoView + use<> {
                 (true, false) => badge("warning", t("bloqué, devrait passer", "blocked, should be open")),
             }}<code>{text_of(&x["to"])}</code><span class="small muted">{text_of(&x["name"])}</span></div> }).collect_view()} })}
         </section>
-        <section>{line(t("Adresse", "Address"), format!("{}:{}", text_of(&c["address"]), c["port"]))}{line(t("Système", "System"), format!("{} · {}", text_of(&c["os"]), text_of(&c["kernel"])))}{line("Agent", text_of(&h["version"]))}{line(t("Certificat", "Certificate"), h["cert"].as_i64().map(|c| format!("{} {}", t("valable jusqu'au", "valid until"), when(&json!(c)))).unwrap_or_default())}</section>
+        <section>{line(t("Adresse", "Address"), format!("{}:{}", text_of(&c["address"]), c["port"]))}{line(t("Système", "System"), format!("{} · {}", text_of(&c["os"]), text_of(&c["kernel"])))}{line("Agent", a.release(&text_of(&h["version"])))}{line(t("Certificat", "Certificate"), h["cert"].as_i64().map(|c| format!("{} {}", t("valable jusqu'au", "valid until"), when(&json!(c)))).unwrap_or_default())}</section>
     }
 }
 
@@ -199,7 +201,11 @@ async fn send_file(a: App, id: String, input: &str, action: &'static str, target
 }
 
 pub fn charts(id: &str, m: &Value) -> Vec<(String, String, &'static str)> {
-    let mut l = vec![(t("Processeur", "CPU").to_owned(), format!("agent:{id}:cpu"), "%"), (t("Mémoire", "Memory").to_owned(), format!("agent:{id}:mem"), "%")];
+    let mut l = vec![
+        (t("Processeur", "CPU").to_owned(), format!("agent:{id}:cpu"), "%"),
+        (t("Mémoire", "Memory").to_owned(), format!("agent:{id}:mem"), "%"),
+        (t("Réseau", "Network").to_owned(), format!("agent:{id}:net"), "B"),
+    ];
     for d in m["live"]["data"]["system"]["disks"].as_array().into_iter().flatten().map(|d| text_of(&d["mount"])) {
         l.push((format!("{} {d}", t("Disque", "Disk")), format!("agent:{id}:disk:{d}"), "%"));
     }

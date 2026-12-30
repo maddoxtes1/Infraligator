@@ -2,6 +2,7 @@
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! Terminal SSH : clé éphémère en mémoire, clé d'hôte épinglée, relais vers le
 //! navigateur par WebSocket. Le contenu n'est jamais journalisé.
+//! Le terminal d'un docker passe par l'agent, en mTLS, avec les mêmes règles.
 use crate::app::Shared;
 use hyper_util::rt::TokioIo;
 use infra_common::http::BoxError;
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -24,10 +26,14 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 const IDLE: Duration = Duration::from_secs(15 * 60);
 const MAX: Duration = Duration::from_secs(2 * 3600);
 
+enum Way {
+    Ssh { key: Box<PrivateKey>, user: String },
+    Docker { name: String, ticket: String },
+}
+
 struct Prepared {
-    key: PrivateKey,
+    way: Way,
     machine: String,
-    user: String,
     session: i64,
     until: i64,
     /// Vrai quand l'agent a accepté la clé publique.
@@ -54,14 +60,27 @@ impl Terminals {
         let kp = Ed25519Keypair::from_seed(&random::<32>());
         let key = PrivateKey::new(KeypairData::Ed25519(kp), "")?;
         let public: String = key.public_key().to_openssh()?.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        let id = self.keep(session, machine, Way::Ssh { key: Box::new(key), user: user.into() })?;
+        Ok(json!({"terminal": id, "params": {"user": user, "pubkey": public}}))
+    }
+
+    /// Pour un docker : seule l'empreinte du ticket sort d'ici.
+    pub fn prepare_docker(&self, session: i64, machine: &str, name: &str) -> Result<Value, BoxError> {
+        let ticket = token();
+        let sha = infra_proto::hex(&infra_proto::webauthn::sha256(ticket.as_bytes()));
+        let id = self.keep(session, machine, Way::Docker { name: name.into(), ticket })?;
+        Ok(json!({"terminal": id, "params": {"ticket": sha}}))
+    }
+
+    fn keep(&self, session: i64, machine: &str, way: Way) -> Result<String, BoxError> {
         let id = token();
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         g.retain(|_, p| p.until > now());
         if g.len() >= 16 {
             return Err("busy".into());
         }
-        g.insert(id.clone(), Prepared { key, machine: machine.into(), user: user.into(), session, until: now() + 180, open: false });
-        Ok(json!({"terminal": id, "params": {"user": user, "pubkey": public}}))
+        g.insert(id.clone(), Prepared { way, machine: machine.into(), session, until: now() + 180, open: false });
+        Ok(id)
     }
 
     pub fn opened(&self, id: &str, session: i64, machine: &str) -> bool {
@@ -92,6 +111,13 @@ pub async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxEr
     if m["mode"] == "proxmox" {
         return Err("pas de terminal vers un hôte Proxmox".into());
     }
+    let (key, user) = match p.way {
+        Way::Ssh { key, user } => (key, user),
+        Way::Docker { name, ticket } => {
+            let io = crate::agents::pipe(app, &m, "/v1/shell", vec![(infra_proto::TICKET_HEADER, ticket)]).await?;
+            return Ok(Open { to: To::Docker(io), machine: p.machine, name, session });
+        }
+    };
     let (addr, port) = (m["address"].as_str().unwrap_or("").to_owned(), u16::try_from(m["ssh_port"].as_i64().unwrap_or(22))?);
     let mut cfg = client::Config::default();
     cfg.inactivity_timeout = Some(IDLE);
@@ -103,38 +129,112 @@ pub async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxEr
         .map_err(|_| "délai dépassé")?
         .map_err(|e| if matches!(e, russh::Error::UnknownKey) { "host_key_changed".to_owned() } else { format!("SSH : {e}") })?;
     // Sans essai préalable : la clé ne sert qu'une fois côté machine.
-    let r = h.authenticate_publickey_direct(&p.user, PrivateKeyWithHashAlg::new(Arc::new(p.key), None)).await?;
+    let r = h.authenticate_publickey_direct(&user, PrivateKeyWithHashAlg::new(Arc::from(key), None)).await?;
     if !matches!(r, AuthResult::Success) {
         return Err("ssh_refused".into());
     }
-    Ok(Open { h, machine: p.machine, user: p.user, session })
+    Ok(Open { to: To::Ssh(h), machine: p.machine, name: user, session })
+}
+
+enum To {
+    Ssh(Handle<HostKey>),
+    Docker(Upgraded),
 }
 
 pub struct Open {
-    h: Handle<HostKey>,
-    pub machine: String,
-    pub user: String,
+    to: To,
+    machine: String,
+    /// Le compte de la machine, ou le nom du docker.
+    name: String,
     session: i64,
+}
+
+/// L'autre bout du terminal.
+enum Pipe {
+    Ssh(russh::Channel<client::Msg>),
+    Docker(ReadHalf<TokioIo<Upgraded>>, WriteHalf<TokioIo<Upgraded>>, Vec<u8>),
+}
+
+impl Pipe {
+    /// Peut être abandonné à tout moment sans rien perdre. Vide : à ignorer.
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Self::Ssh(ch) => match ch.wait().await {
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => Some(data.to_vec()),
+                Some(ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::ExitStatus { .. }) | None => None,
+                _ => Some(vec![]),
+            },
+            Self::Docker(r, _, b) => match r.read(b).await {
+                Ok(n) if n > 0 => Some(b[..n].to_vec()),
+                _ => None,
+            },
+        }
+    }
+
+    async fn typed(&mut self, b: &[u8]) -> Result<(), BoxError> {
+        match self {
+            Self::Ssh(ch) => Ok(ch.data(b).await?),
+            Self::Docker(_, w, _) => frame(w, 0, b).await,
+        }
+    }
+
+    async fn size(&mut self, cols: u32, rows: u32) -> Result<(), BoxError> {
+        match self {
+            Self::Ssh(ch) => Ok(ch.window_change(cols, rows, 0, 0).await?),
+            Self::Docker(_, w, _) => {
+                let n = |x: u32| u16::try_from(x).unwrap_or(80).to_be_bytes();
+                frame(w, 1, &[n(cols), n(rows)].concat()).await
+            }
+        }
+    }
+}
+
+/// Un genre, une taille, puis le contenu : l'agent sépare la frappe des tailles d'écran.
+async fn frame(w: &mut WriteHalf<TokioIo<Upgraded>>, kind: u8, b: &[u8]) -> Result<(), BoxError> {
+    let send = async {
+        w.write_all(&[&[kind][..], &u32::try_from(b.len()).unwrap_or(0).to_be_bytes(), b].concat()).await?;
+        w.flush().await
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(20), send).await.map_err(|_| "le docker ne lit plus")??)
 }
 
 pub async fn relay(app: Shared, o: Open, ws: Upgraded) {
     let start = now();
-    let _ = app.log("ssh.session", &o.machine, "admin", "open", json!({"user": o.user}));
-    let r = pump(&app, &o, ws).await;
-    let _ = o.h.disconnect(Disconnect::ByApplication, "", "").await;
-    let _ = app.log("ssh.session", &o.machine, "admin", "closed", json!({"user": o.user, "duration_s": now() - start}));
+    let Open { to, machine, name, session } = o;
+    let (what, who) = match &to {
+        To::Ssh(_) => ("ssh.session", "user"),
+        To::Docker(_) if name.is_empty() => ("host.session", "container"),
+        To::Docker(_) => ("docker.session", "container"),
+    };
+    let _ = app.log(what, &machine, "admin", "open", json!({who: name}));
+    let r = match to {
+        To::Ssh(h) => {
+            let r = async { pump(&app, session, Pipe::Ssh(shell(&h).await?), ws).await }.await;
+            let _ = h.disconnect(Disconnect::ByApplication, "", "").await;
+            r
+        }
+        To::Docker(io) => {
+            let (r, w) = tokio::io::split(TokioIo::new(io));
+            pump(&app, session, Pipe::Docker(r, w, vec![0; 16 * 1024]), ws).await
+        }
+    };
+    let _ = app.log(what, &machine, "admin", "closed", json!({who: name, "duration_s": now() - start}));
     if let Err(e) = r {
-        info!("terminal fermé", "machine": o.machine, "reason": e.to_string());
+        info!("terminal fermé", "machine": machine, "reason": e.to_string());
     }
 }
 
-/// Du navigateur : binaire = frappe, texte = `{"cols":…,"rows":…}`.
-async fn pump(app: &Shared, o: &Open, ws: Upgraded) -> Result<(), BoxError> {
-    let cfg = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
-    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(ws), Role::Server, Some(cfg)).await;
-    let mut ch = o.h.channel_open_session().await?;
+async fn shell(h: &Handle<HostKey>) -> Result<russh::Channel<client::Msg>, BoxError> {
+    let ch = h.channel_open_session().await?;
     ch.request_pty(false, "xterm-256color", 80, 24, 0, 0, &[]).await?;
     ch.request_shell(true).await?;
+    Ok(ch)
+}
+
+/// Du navigateur : binaire = frappe, texte = `{"cols":…,"rows":…}`.
+async fn pump(app: &Shared, session: i64, mut to: Pipe, ws: Upgraded) -> Result<(), BoxError> {
+    let cfg = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
+    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(ws), Role::Server, Some(cfg)).await;
     let end = Instant::now() + MAX;
     let mut idle = Instant::now() + IDLE;
     let mut check = tokio::time::interval(Duration::from_secs(3));
@@ -144,19 +244,19 @@ async fn pump(app: &Shared, o: &Open, ws: Upgraded) -> Result<(), BoxError> {
             // Déconnexion, « fermer partout » ou mot de passe changé : le
             // terminal se ferme aussi.
             _ = check.tick() => {
-                if !app.auth.alive(app, o.session, std::mem::take(&mut typed)) {
+                if !app.auth.alive(app, session, std::mem::take(&mut typed)) {
                     let _ = send(&mut ws, Message::Close(None)).await;
                     return Err("session fermée".into());
                 }
             }
             () = tokio::time::sleep_until(end.min(idle)) => return Err("durée maximum ou inactivité".into()),
-            m = ch.wait() => match m {
-                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => send(&mut ws, Message::Binary(data.to_vec().into())).await?,
-                Some(ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::ExitStatus { .. }) | None => {
+            m = to.next() => match m {
+                Some(b) if b.is_empty() => {}
+                Some(b) => send(&mut ws, Message::Binary(b.into())).await?,
+                None => {
                     let _ = send(&mut ws, Message::Close(None)).await;
                     return Ok(());
                 }
-                _ => {}
             },
             m = recv(&mut ws) => {
                 match m {
@@ -165,12 +265,12 @@ async fn pump(app: &Shared, o: &Open, ws: Upgraded) -> Result<(), BoxError> {
                     Some(Ok(Message::Binary(b))) => {
                         idle = Instant::now() + IDLE;
                         typed = true;
-                        ch.data(&b[..]).await?;
+                        to.typed(&b).await?;
                     }
                     Some(Ok(Message::Text(t))) => {
                         let v: Value = serde_json::from_str(&t).unwrap_or_default();
                         let n = |k: &str| u32::try_from(v[k].as_u64().unwrap_or(80).clamp(2, 1000)).unwrap_or(80);
-                        ch.window_change(n("cols"), n("rows"), 0, 0).await?;
+                        to.size(n("cols"), n("rows")).await?;
                     }
                     Some(Ok(Message::Close(_))) | None => return Ok(()),
                     Some(Ok(_)) => {}

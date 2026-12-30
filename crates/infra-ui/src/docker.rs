@@ -3,10 +3,10 @@
 //! Tous les conteneurs, rangés par stack, et le panneau de chacun : config,
 //! journaux, courbes, suppression, et ce qu'ouvre un clic dessus.
 use crate::core::{App, Res, Wanted, app, text_of};
-use crate::list::{BIN, DOWNLOAD, Group, Kit, List, PENCIL, PLAY, Power, Row, Stat, State, add_menu, drawer_head, key_button};
+use crate::list::{BIN, DOWNLOAD, Group, Kit, List, PENCIL, PLAY, Power, Row, SCREEN, Stat, State, add_menu, drawer_head, key_button};
 use crate::parts::{arr, container_clicks};
 use crate::text::{bytes, explain, host_word, move_word, power_word, t, word};
-use crate::widgets::{act, badge, button, check, curves, field, finish, footer, free, meter, open_modal, panel, used, x_head};
+use crate::widgets::{act, badge, check, curves, field, finish, footer, free, meter, open_modal, panel, trends, used, x_head};
 use crate::{editor, tower};
 use infra_proto::layout::{Click, Link, web_url};
 use leptos::prelude::*;
@@ -135,6 +135,35 @@ fn mem(c: &Value) -> Option<AnyView> {
 /// L'agent sait démarrer, arrêter et limiter un conteneur (0.3.0 et plus).
 fn recent(c: &Container) -> bool {
     !c.data["restart_policy"].is_null()
+}
+
+/// Un terminal peut s'y ouvrir : il tourne, et il ne commande pas la machine.
+/// Un agent trop ancien n'en dit rien.
+fn shell_ok(c: &Container) -> bool {
+    c.host == "on" && c.running && c.writable && c.data["move"].is_null() && c.data["powers"].as_array().is_some_and(Vec::is_empty)
+}
+
+/// Vu, mais arrêté.
+pub fn stopped(v: &Value, machine: &str, name: &str) -> bool {
+    all(v).iter().any(|c| c.machine == machine && c.name == name && c.host == "on" && !c.running)
+}
+
+/// Pourquoi pas, en clair.
+fn why_no_shell(d: &Value) -> Option<String> {
+    let w = d["powers"].as_array()?.first()?.as_str()?.to_owned();
+    let (k, x) = w.split_once(' ').unwrap_or((&w, ""));
+    let what = match k {
+        "privileged" => t("il tourne en mode privilégié", "it runs in privileged mode").to_owned(),
+        "path" => format!("{} {x}", t("il a accès à", "it has access to")),
+        "device" => format!("{} {x}", t("il a accès à l'appareil", "it has access to the device")),
+        "cap" => format!("{} {x}", t("il a le droit", "it has the capability")),
+        "pid" => t("il voit tous les programmes de la machine", "it sees every program of the machine").to_owned(),
+        _ => t("ses protections sont retirées", "its protections are removed").to_owned(),
+    };
+    Some(format!(
+        "{} : {what}.",
+        t("Pas de terminal ici, ce docker peut commander toute la machine", "No terminal here, this container can control the whole machine")
+    ))
 }
 
 fn key(c: &Container) -> String {
@@ -289,7 +318,12 @@ pub fn list(scope: &str, first: &str) -> impl IntoView + use<> {
             view! { {move || {
                 let (k, n) = (k.clone(), n.clone());
                 match host.get().as_str() {
-                    "on" => key_button(BIN, t("Supprimer", "Delete"), n, "", move || erase(a, vec![k.clone()])),
+                    "on" => {
+                        let (k1, k2, n1) = (k.clone(), k.clone(), n.clone());
+                        let ok = Memo::new(move |_| a.view.with(|v| all(v).iter().any(|c| key(c) == k1 && shell_ok(c))));
+                        view! { {move || ok.get().then(|| { let k = k2.clone(); key_button(SCREEN, "Terminal", n1.clone(), "", move || if let Some((m, n)) = k.split_once('/') { crate::term::inside(a, m.to_owned(), n.to_owned()) }) })}
+                            {key_button(BIN, t("Supprimer", "Delete"), n, "", move || erase(a, vec![k.clone()]))} }.into_any()
+                    }
                     "off" => wake_button(a, &k),
                     _ => ().into_any(),
                 }
@@ -419,7 +453,14 @@ fn stack_tools(a: App, _: List, g: &Group) -> AnyView {
     }
     let (k1, k2, n) = (g.key.clone(), g.key.clone(), g.name.clone());
     let (m, s, up) = (c.machine.clone(), g.name.clone(), c.managed);
+    let (gk, n0) = (g.key.clone(), g.name.clone());
+    let shells = Memo::new(move |_| {
+        let (m, s) = gk.split_once('/').unwrap_or_default();
+        a.view.with(|v| all(v).iter().filter(|c| c.machine == m && c.stack.as_deref() == Some(s) && shell_ok(c)).map(|c| c.name.clone()).collect::<Vec<_>>())
+    });
+    let m1 = m.clone();
     view! {
+        {move || (!shells.with(Vec::is_empty)).then(|| { let (m, n) = (m1.clone(), n0.clone()); key_button(SCREEN, "Terminal", n.clone(), "", move || pick_shell(a, &m, &n, shells.get_untracked())) })}
         {up.then(|| key_button(DOWNLOAD, t("Mettre à jour la stack", "Update the stack"), n.clone(), "", move || act(a, m.clone(), "stack.update", s.clone(), json!({}))))}
         {key_button(PENCIL, t("Config de la stack", "Stack settings"), n.clone(), "", move || if let Some(c) = member(a, &k1) { config(a, &c, true) })}
         {key_button(BIN, t("Supprimer la stack", "Delete the stack"), n, "", move || {
@@ -428,6 +469,18 @@ fn stack_tools(a: App, _: List, g: &Group) -> AnyView {
         })}
     }
     .into_any()
+}
+
+/// Une stack a souvent plusieurs dockers : dans lequel ?
+fn pick_shell(a: App, m: &str, stack: &str, l: Vec<String>) {
+    if let [one] = l.as_slice() {
+        return crate::term::inside(a, m.to_owned(), one.clone());
+    }
+    let (m, title) = (m.to_owned(), format!("Terminal · {stack}"));
+    panel(a, title, move || {
+        let m = m.clone();
+        view! { <p class="muted">{t("Dans quel docker ?", "In which container?")}</p><div class="row">{l.iter().map(|n| { let (m, n1) = (m.clone(), n.clone()); view! { <button type="button" on:click=move |_| crate::term::inside(a, m.clone(), n1.clone())>{n.clone()}</button> } }).collect_view()}</div> }
+    });
 }
 
 fn config(a: App, c: &Container, whole: bool) {
@@ -694,26 +747,13 @@ fn erase(a: App, keys: Vec<String>) {
 
 fn charts(k: &str) -> Vec<(String, String, &'static str)> {
     let (m, n) = k.split_once('/').unwrap_or_default();
-    [(t("Processeur", "CPU"), "cpu"), (t("Mémoire", "Memory"), "mem")].map(|(l, s)| (l.to_owned(), format!("agent:{m}:box:{n}:{s}"), "%")).into()
-}
-
-/// Journaux, lus dès l'ouverture : la signature est demandée tout de suite.
-pub fn logs(a: App, machine: String, name: String) {
-    a.run(async move {
-        let path = format!("/v1/containers/{name}/logs?tail=300");
-        let first = text_of(&a.read(&machine, &path).await?["logs"]);
-        let v = free(|| RwSignal::new(first));
-        panel(a, format!("{} {name}", t("Journaux de", "Logs of")), move || {
-            let (m, p) = (machine.clone(), path.clone());
-            view! {
-                <pre class="tall" id="logs">{move || v.with(|v| if v.is_empty() { t("Rien d'écrit.", "Nothing written.").to_owned() } else { v.clone() })}</pre>
-                <div class="row between tpl-foot"><span class="muted small">{t("Les 300 dernières lignes", "The last 300 lines")}</span><span class="row">
-                    <button type="button" on:click=move |_| leptos::task::spawn_local(async move { let _ = crate::js::copy(&v.get_untracked()).await; a.say(t("Copié", "Copied")); })>{t("Copier", "Copy")}</button>
-                    {button(t("Rafraîchir", "Refresh"), "primary", move || { let (m, p) = (m.clone(), p.clone()); async move { v.set(text_of(&a.read(&m, &p).await?["logs"])); Ok(()) } })}</span></div>
-            }
-        });
-        Ok(())
-    });
+    let l = [
+        (t("Processeur", "CPU"), "cpu", "%"),
+        (t("Mémoire", "Memory"), "mem", "%"),
+        (t("Réseau reçu", "Network received"), "netin", "B"),
+        (t("Réseau envoyé", "Network sent"), "netout", "B"),
+    ];
+    l.map(|(l, s, u)| (l.to_owned(), format!("agent:{m}:box:{n}:{s}"), u)).into()
 }
 
 fn drawer(a: App, l: List, k: String, go: Power) -> AnyView {
@@ -749,32 +789,37 @@ fn drawer(a: App, l: List, k: String, go: Power) -> AnyView {
     let (m2, n2, m3, n3, m4, n4, m5, m6) = (m.clone(), n.clone(), m.clone(), n.clone(), m.clone(), n.clone(), m.clone(), m.clone());
     // Sa machine répond, il tourne, sa machine est arrêtée.
     let life = Memo::new(move |_| c.with(|c| c.as_ref().map_or((false, false, false), |c| (c.host == "on", c.running, c.host == "off"))));
+    let shell = Memo::new(move |_| c.with(|c| c.as_ref().is_some_and(shell_ok)));
+    let refused = Memo::new(move |_| c.with(|c| c.as_ref().filter(|c| c.running && c.writable).and_then(|c| why_no_shell(&c.data))));
+    let (m7, n7) = (m.clone(), n.clone());
+    let first = view! {
+        {move || life.get().2.then(|| { let m = m6.clone(); view! { <button type="button" class="primary" disabled=a.busy on:click=move |_| crate::pages::start_machine(a, m.clone())>{t("Démarrer la machine", "Start the machine")}</button> } })}
+        {move || shell.get().then(|| { let (m, n) = (m7.clone(), n7.clone()); view! { <button type="button" on:click=move |_| crate::term::inside(a, m.clone(), n.clone())>"Terminal"</button> } })}
+    }
+    .into_any();
     let more = view! {
         {move || {
-            let (here, up, wake) = life.get();
-            if wake {
-                let m = m6.clone();
-                return view! { <button type="button" class="primary" disabled=a.busy on:click=move |_| crate::pages::start_machine(a, m.clone())>{t("Démarrer la machine", "Start the machine")}</button> }.into_any();
-            }
+            let (here, up, _) = life.get();
             if !here {
                 return ().into_any();
             }
             let (m2, n2, m3, n3, m4, n4) = (m2.clone(), n2.clone(), m3.clone(), n3.clone(), m4.clone(), n4.clone());
             view! {
                 <button type="button" on:click=move |_| if let Some(c) = at() { config(a, &c, false) }>"Config"</button>
-                <button type="button" on:click=move |_| logs(a, m2.clone(), n2.clone())>{t("Journaux", "Logs")}</button>
                 {up.then(|| view! {
-                    <button type="button" on:click=move |_| curves(a, k.with_value(|k| k.split_once('/').map(|x| x.1.to_owned())).unwrap_or_default(), k.with_value(|k| charts(k)))>{t("Courbes", "Charts")}</button>
-                    <button type="button" on:click=move |_| clicks(a, m3.clone(), n3.clone())>{t("Son site", "Its site")}</button>
-                    {move || site(a, &m4, &n4).map(|u| site_link(u, "btn", t("Ouvrir ↗", "Open ↗")))}
+                    {move || { let (m, n) = (m3.clone(), n3.clone()); match site(a, &m4, &n4) {
+                        Some(u) => view! { <span class="row tight">{site_link(u, "btn", t("Son site ↗", "Its site ↗"))}{key_button(PENCIL, t("Changer l'adresse du site", "Change the site address"), n.clone(), "", move || clicks(a, m.clone(), n.clone()))}</span> }.into_any(),
+                        None => view! { <button type="button" on:click=move |_| clicks(a, m.clone(), n.clone())>{t("Son site", "Its site")}</button> }.into_any(),
+                    } }}
                 })}
+                <button type="button" on:click=move |_| crate::term::logs(a, m2.clone(), n2.clone())>{t("Journaux", "Logs")}</button>
                 <button type="button" class="danger" on:click=move |_| erase(a, vec![k.get_value()])>{t("Supprimer", "Delete")}</button>
             }.into_any()
         }}
     }
     .into_any();
     view! {
-        {k.with_value(|k| drawer_head(l, k, go, more))}
+        {k.with_value(|k| drawer_head(l, k, go, first, more))}
         {move || c.with(|c| c.as_ref().filter(|c| c.host != "on").map(|c| match c.host.as_str() {
             "off" => format!("{} {}.", c.machine_name, t("est arrêtée. Ce docker reviendra avec elle", "is off. This container comes back with it")),
             "mute" => format!("{} {}.", c.machine_name, t("ne répond pas : on ne sait pas dans quel état est ce docker", "does not answer: this container's state is unknown")),
@@ -783,6 +828,8 @@ fn drawer(a: App, l: List, k: String, go: Power) -> AnyView {
         {move || (life.get().0 && fixed.with(|f| f.as_ref().is_some_and(|f| !f.5))).then(|| view! { <p class="note">{t("Cette machine est en lecture seule.", "This machine is read-only.")}</p> })}
         {move || old.get().filter(|_| life.get().0).map(|u| view! { <div class="note"><b>{t("Mise à jour disponible. ", "Update available. ")}</b>{crate::pages::way(a, &u)}</div> })}
         <section class:off=move || !life.get().0>{move || c.with(|c| c.as_ref().map(|c| if c.data["usage"].is_object() { view! { {cpu(&c.data)}{mem(&c.data)} }.into_any() } else if c.running { view! { <p class="muted small">{t("Pas encore de chiffres.", "No numbers yet.")}</p> }.into_any() } else { view! { <p class="muted small">{t("Il est arrêté.", "It is stopped.")}</p> }.into_any() }))}</section>
+        {trends(k.with_value(|k| charts(k)))}
+        {move || refused.get().map(|w| view! { <p class="small muted">{w}</p> })}
         {move || fixed.get().map(|(ports, dirs, nets, stack, managed, _, again)| view! {
             <section><div class="recap-line"><span class="muted">"Machine"</span><a href=format!("/machines/{m5}")>{at().map(|c| c.machine_name)}</a></div>
                 {stack.map(|s| view! { <div class="recap-line"><span class="muted">"Stack"</span><span>{s}{(!managed).then(|| view! { <span class="muted small">{t(" (lancée hors des dossiers suivis)", " (started outside the followed folders)")}</span> })}</span></div> })}

@@ -6,8 +6,8 @@ use crate::list::{BIN, Group, Kit, List, PENCIL, PLUS, Power, Row, SCREEN, Stat,
 use crate::parts::arr;
 use crate::text::{bytes, explain, move_word, power_word, span, t, word};
 use crate::widgets::{
-    Text, act, badge, button, check, curves, erase, field, follow, footer, free, groups, head, meter, open_modal, panel, select, severity, source_badge, used,
-    when, x_head,
+    Text, act, badge, button, check, curves, erase, field, follow, footer, free, groups, head, meter, open_modal, panel, select, severity, source_badge,
+    trends, used, when, x_head,
 };
 use infra_proto::action::DASHBOARD;
 use infra_proto::signers::Policy;
@@ -741,11 +741,12 @@ fn drawer(a: App, l: List, k: String, go: Power) -> AnyView {
         let at = format!("{}/{}", i["id"], g["vmid"]);
         let ask = move || a.view.with(|v| v["integrations"].as_array().into_iter().flatten().find(|x| x["maybe"] == at.as_str()).and_then(|x| same_one(a, x)));
         return view! {
-            {drawer_head(l, &k, go, more)}
+            {drawer_head(l, &k, go, ().into_any(), more)}
             {ask}
             <p class="note">{t("Proxmox la connaît, mais elle n'est pas encore reliée : pas de dockers, de journaux ni de terminal d'ici.", "Proxmox knows it, but it is not connected yet: no containers, logs or terminal from here.")}</p>
             <section><div class="recap-line"><span class="muted">"Proxmox"</span><span>{format!("{} · {}", text_of(&i["name"]), g["vmid"])}</span></div>
                 <div class="recap-line"><span class="muted">{t("Donné", "Given")}</span><span>{format!("{} {} · {}", g["maxcpu"], t("cœurs", "cores"), g["maxmem"].as_f64().map(bytes).unwrap_or_default())}</span></div></section>
+            {trends([(t("Processeur", "CPU"), "cpu", "%"), (t("Mémoire", "Memory"), "mem", "%"), (t("Réseau", "Network"), "net", "B")].map(|(n, k, u)| (n.to_owned(), format!("proxmox:{}:vm:{}:{k}", i["id"], g["vmid"]), u)).into())}
         }.into_any();
     }
     let given = vm.map(|(i, g)| {
@@ -773,13 +774,12 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
         {move || i.with(|i| i.as_ref().is_some_and(|i| i["type"] == "opnsense" && i["active"] != 0)).then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { crate::home::pin(a, format!("opnsense:{}", i["id"]), text_of(&i["name"])) }>{t("Mettre sur l'accueil", "Put on home page")}</button> })}
         <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { edit_instance(a, Some(i), "") }>"Config"</button>
         <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let i = free(|| Memo::new(move |_| a.view.with(find))); panel(a, text_of(&x["name"]), move || view! { {move || i.with(|i| i.as_ref().map(instance))} }) }>{t("Tous les détails", "All details")}</button>
-        <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let s = series(std::slice::from_ref(&x), x["type"].as_str().unwrap_or("")); let more = a.view.with_untracked(|v| hosts(v, &x).into_iter().flat_map(crate::machine::extra).collect::<Vec<_>>()); curves(a, text_of(&x["name"]), s.into_iter().chain(more).collect()) }>{t("Courbes", "Charts")}</button>
         {pve.then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { power_key(a, &i) }>{t("Clé pour allumer et éteindre", "Key to turn on and off")}</button> })}
         <button type="button" class="danger" on:click=move |_| erase_many(a, l, vec![k2.clone()])>{t("Retirer", "Remove")}</button>
     }.into_any();
     let agents = Memo::new(move |_| a.view.with(|v| find(v).map(|i| hosts(v, &i).iter().map(|m| text_of(&m["id"])).collect::<Vec<_>>()).unwrap_or_default()));
     view! {
-        {drawer_head(l, k, go, more)}
+        {drawer_head(l, k, go, ().into_any(), more)}
         {move || i.with(|i| i.as_ref().map(|i| {
             let (l, d) = (&i["live"], &i["live"]["data"]);
             let list = |k: &str| d[k].as_array().cloned().unwrap_or_default();
@@ -796,6 +796,7 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
                     {list("gateways").iter().map(|g| view! { <div class="recap-line wide2"><span>{text_of(&g["name"])}</span><span class="row tight">{if g["up"] == true { badge("good", t("en ligne", "online")) } else { badge("critical", t("hors ligne", "offline")) }}<span class="num small muted">{g["delay"].as_f64().map(|v| format!("{v:.1} ms"))}</span></span></div> }).collect_view()}</section>
             }
         }))}
+        {trends(series(std::slice::from_ref(&i0), i0["type"].as_str().unwrap_or("")).into_iter().chain(a.view.with_untracked(|v| hosts(v, &i0).into_iter().flat_map(crate::machine::extra).collect::<Vec<_>>())).collect())}
         {move || agents.get().into_iter().map(|m| crate::machine::inside(a, l, m)).collect_view()}
     }.into_any()
 }

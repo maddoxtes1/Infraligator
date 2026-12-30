@@ -55,6 +55,7 @@ pub fn command(program: &str, args: &[&str]) -> Command {
         .env_clear()
         .env("PATH", PATH)
         .env("LC_ALL", "C")
+        .env("DEBIAN_FRONTEND", "noninteractive")
         .env("HOME", "/root")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

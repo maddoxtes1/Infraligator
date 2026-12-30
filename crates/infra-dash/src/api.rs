@@ -768,6 +768,12 @@ impl Ctx<'_> {
                     .ok_or("ssh_disabled")?;
                 app.terminals.prepare(self.session, i, &u)
             }),
+            #[cfg(feature = "ssh-terminal")]
+            ("POST", ["machines", i, "shell"]) => active(app, i).and_then(|_| app.terminals.prepare_docker(self.session, i, "")),
+            #[cfg(feature = "ssh-terminal")]
+            ("POST", ["machines", i, "shell", name]) if infra_proto::action::valid_container(name) => {
+                active(app, i).and_then(|_| app.terminals.prepare_docker(self.session, i, name))
+            }
             _ => return None,
         })
     }
@@ -808,7 +814,7 @@ impl Ctx<'_> {
         Ok(json!({
             "machines": machines, "integrations": inst, "probes": probes, "groups": app.db.all("SELECT * FROM groups ORDER BY name", [])?,
             "alerts": app.db.all("SELECT * FROM alerts WHERE resolved IS NULL ORDER BY severity DESC, id DESC", [])?,
-            "links": app.db.setting("links").unwrap_or(json!({})), "icons": app.db.setting("icons").unwrap_or(json!({})), "backup": app.db.setting("backup_state"), "version": env!("CARGO_PKG_VERSION"), "now": now(),
+            "links": app.db.setting("links").unwrap_or(json!({})), "icons": app.db.setting("icons").unwrap_or(json!({})), "backup": app.db.setting("backup_state"), "version": env!("CARGO_PKG_VERSION"), "verified": releases::verified(app), "now": now(),
         }))
     }
 
@@ -855,7 +861,9 @@ impl Ctx<'_> {
         let (app, b) = (self.app, self.body);
         match (m.as_str(), segs) {
             ("PUT", ["releases"]) => {
-                app.db.set("releases_auto", &json!(b["auto"].as_bool().ok_or("bad_value")?))?;
+                let (auto, test) = (b["auto"].as_bool().ok_or("bad_value")?, b["test"].as_bool().ok_or("bad_value")?);
+                app.db.set("releases_auto", &json!(auto))?;
+                app.db.set("releases_test", &json!(test))?;
                 Ok(json!({}))
             }
             ("POST", ["releases", "dashboard"]) => releases::update_dashboard(app).await.map(|()| json!({})),

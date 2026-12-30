@@ -359,19 +359,44 @@ pub async fn sleep(ms: i32) {
 
 // --- graphique -------------------------------------------------------------------
 
-/// Une seule série par graphique : le titre la nomme, pas de légende.
+/// Les courbes d'un panneau, dans la page. Une échelle à leur taille, relues
+/// chaque minute.
+pub fn trends(l: Vec<(String, String, &'static str)>) -> AnyView {
+    // La même durée d'un panneau à l'autre.
+    thread_local!(static HOURS: std::cell::Cell<i64> = const { std::cell::Cell::new(24) });
+    if l.is_empty() {
+        return ().into_any();
+    }
+    let hours = RwSignal::new(HOURS.get());
+    view! {
+        <section class="trends"><div class="row between"><h3>{t("Courbes", "Charts")}</h3>
+            <select aria-label=t("Durée", "Period") on:change:target=move |e| if let Ok(h) = e.target().value().parse() { HOURS.set(h); hours.set(h); }>
+                {periods().map(|(h, n)| view! { <option value=h.to_string() selected=h == HOURS.get()>{n}</option> }).collect_view()}
+            </select></div>
+            {l.into_iter().map(|(n, s, u)| graph(n, s, u, hours, true)).collect_view()}</section>
+    }
+    .into_any()
+}
+
 pub fn chart(title: String, series: String, unit: &'static str, hours: RwSignal<i64>) -> impl IntoView {
+    graph(title, series, unit, hours, false)
+}
+
+/// Une seule série par graphique : le titre la nomme, pas de légende.
+fn graph(title: String, series: String, unit: &'static str, hours: RwSignal<i64>, small: bool) -> impl IntoView {
     let a = app();
+    let beat = Memo::new(move |_| if small { a.view.with(|_| crate::core::now() / 60) } else { 0 });
     let heading = title.clone();
     let pts = RwSignal::new(None::<Vec<(f64, f64)>>);
     let hover = RwSignal::new(None::<usize>);
     let loading = RwSignal::new(false);
-    Effect::new(move |_| {
+    Effect::new(move |was: Option<i64>| {
+        beat.get();
         let (h, s) = (
             hours.get(),
             series.replace('%', "%25").replace(':', "%3A").replace('/', "%2F").replace('&', "%26").replace('#', "%23").replace(' ', "%20").replace('+', "%2B"),
         );
-        loading.set(true);
+        loading.set(was != Some(h));
         spawn_local(async move {
             let r = a.get(&format!("/api/metrics?hours={h}&series={s}")).await;
             loading.set(false);
@@ -379,13 +404,24 @@ pub fn chart(title: String, series: String, unit: &'static str, hours: RwSignal<
             let v = r.unwrap_or_default();
             pts.set(Some(v["points"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect()));
         });
+        h
     });
     let body = move || {
         let p = pts.get()?;
         if p.len() < 2 {
             return Some(view! { <p class="muted small">{t("Pas encore assez de mesures.", "Not enough data yet.")}</p> }.into_any());
         }
-        let top = if unit == "%" { 100.0 } else { nice(p.iter().fold(0.0, |m: f64, x| m.max(x.1))) };
+        let most = p.iter().fold(0.0, |m: f64, x| m.max(x.1));
+        let top = match unit {
+            "%" if small => nice(most).min(100.0),
+            "%" => 100.0,
+            // Un nombre rond une fois écrit en Ko, Mo…
+            "B" => {
+                let k = 1024f64.powi((most.max(1.0).ln() / 1024f64.ln()) as i32);
+                nice(most / k) * k
+            }
+            _ => nice(most),
+        };
         let (x0, x1) = (p[0].0, p[p.len() - 1].0);
         let (w, h) = (600.0, 140.0);
         let px = move |x: f64| (x - x0) / (x1 - x0) * w;
@@ -397,7 +433,15 @@ pub fn chart(title: String, series: String, unit: &'static str, hours: RwSignal<
             let cmd = if i == 0 || q.0 - p[i - 1].0 > gap { 'M' } else { 'L' };
             d.push_str(&format!("{cmd}{:.1} {:.1}", px(q.0), py(q.1)));
         }
-        let fmt = move |v: f64| if v < 10.0 && unit != "%" { format!("{v:.1} {unit}") } else { format!("{v:.0} {unit}") };
+        let fmt = move |v: f64| {
+            if unit == "B" {
+                format!("{}/s", crate::text::bytes(v))
+            } else if v < 10.0 && (small || unit != "%") {
+                format!("{v:.1} {unit}")
+            } else {
+                format!("{v:.0} {unit}")
+            }
+        };
         let p = StoredValue::new(p);
         let find = move |e: leptos::ev::PointerEvent| {
             let el = event_target::<leptos::web_sys::Element>(&e).closest("svg").ok().flatten()?;
@@ -414,7 +458,7 @@ pub fn chart(title: String, series: String, unit: &'static str, hours: RwSignal<
                 <path class="l" vector-effect="non-scaling-stroke" d=d />
                 {move || hover.get().and_then(|i| p.with_value(|p| p.get(i).copied())).map(|(x, y)| view! { <line class="x" x1=px(x) x2=px(x) y1="8" y2="148" vector-effect="non-scaling-stroke" /><path class="d" vector-effect="non-scaling-stroke" d=format!("M{0:.1} {1:.1}h0", px(x), py(y)) /> })}
             </svg>
-            {[0.0, 0.5, 1.0].map(|f| view! { <span class="y num" style:top=format!("{:.0}px", py(top * f))>{format!("{:.0}", top * f)}</span> }).collect_view()}
+            {[0.0, 0.5, 1.0].map(|f| view! { <span class="y num" style:top=format!("calc({:.0}/150*var(--high,150px))", py(top * f))>{if unit == "B" { crate::text::bytes(top * f) } else if small && top < 5.0 { format!("{:.1} {unit}", top * f) } else if small { format!("{:.0} {unit}", top * f) } else { format!("{:.0}", top * f) }}</span> }).collect_view()}
             <div class="row between"><span>{js::when(x0, lang())}</span><span>{js::when(x1, lang())}</span></div></div>
             {move || hover.get().and_then(|i| p.with_value(|p| p.get(i).copied())).map(|(x, y)| view! { <div class="tip"><b class="num">{fmt(y)}</b>" "<span class="muted">{js::when(x, lang())}</span></div> })}
             <details><summary>{t("Tableau", "Table")}</summary><div class="scroll"><table><tbody>
@@ -442,7 +486,10 @@ pub fn curves(a: App, title: String, l: Vec<(String, String, &'static str)>) {
     );
 }
 
+fn periods() -> [(i64, &'static str); 5] {
+    [(3, "3 h"), (24, "24 h"), (24 * 7, t("7 jours", "7 days")), (24 * 30, t("30 jours", "30 days")), (24 * 365, t("1 an", "1 year"))]
+}
+
 pub fn ranges(hours: RwSignal<i64>) -> impl IntoView {
-    let o = [(3, "3 h"), (24, "24 h"), (24 * 7, t("7 jours", "7 days")), (24 * 30, t("30 jours", "30 days")), (24 * 365, t("1 an", "1 year"))];
-    view! { <div class="row">{o.map(|(h, l)| view! { <button type="button" class:primary=move || hours.get() == h on:click=move |_| hours.set(h)>{l}</button> }).collect_view()}</div> }
+    view! { <div class="row">{periods().map(|(h, l)| view! { <button type="button" class:primary=move || hours.get() == h on:click=move |_| hours.set(h)>{l}</button> }).collect_view()}</div> }
 }

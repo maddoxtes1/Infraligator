@@ -84,6 +84,13 @@ impl Eval<'_> {
     }
 }
 
+/// Sa version d'Infraligator a été retirée par le projet.
+fn recalled(e: &mut Eval) {
+    let what =
+        e.app.tr("Une faille a été trouvée dans cette version. Regarde la page Versions.", "A vulnerability was found in this version. See the Versions page.");
+    e.add("recalled", CRITICAL, 0, "version d'Infraligator retirée".into(), "Infraligator version withdrawn".into(), what);
+}
+
 fn agent(e: &mut Eval, m: &Value, d: &Map<String, Value>, r: &Value, mem: &mut Memory) {
     let g = |k: &str| d.get(k).cloned().unwrap_or_default();
     let limits: Value = serde_json::from_str(s(&m["thresholds"])).unwrap_or_default();
@@ -117,6 +124,9 @@ fn agent(e: &mut Eval, m: &Value, d: &Map<String, Value>, r: &Value, mem: &mut M
             "Nothing is deleted. Raise the limit or archive old months on the machine.",
         );
         e.add("audit-size", MEDIUM, 0, "journal d'audit volumineux".into(), "audit log is large".into(), format!("{} Mo. {why}", x >> 20));
+    }
+    if crate::releases::withdrawn(e.app).iter().any(|v| health["version"] == json!(v)) {
+        recalled(e);
     }
     if health["protocols"].as_array().is_some_and(|p| !p.contains(&json!(infra_proto::PROTOCOL_VERSION))) {
         e.add(
@@ -475,6 +485,11 @@ fn conditions(app: &App, mem: &mut Memory) -> rusqlite::Result<(Vec<Cond>, HashS
             }
         }
         each(format!("{}:{}", s(&i["type"]), i["id"]), s(&i["name"]), "/integrations".into(), CRITICAL, &mut |e, src| instance(e, i, &src.data, &r));
+    }
+    if crate::releases::withdrawn(app).iter().any(|v| v == env!("CARGO_PKG_VERSION")) {
+        let mut e = Eval { app, out: Vec::new(), source: "dashboard".into(), name: "Dashboard".into(), link: "/versions".into() };
+        recalled(&mut e);
+        out.append(&mut e.out);
     }
     // Paire haute disponibilité : l'alerte porte sur le groupe.
     let ha: HashSet<&str> = rows.iter().filter(|i| i["group_type"] == "ha").map(|i| s(&i["group_name"])).collect();

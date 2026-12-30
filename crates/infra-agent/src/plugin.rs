@@ -8,6 +8,7 @@ use crate::{exec, install};
 use infra_common::http::BoxError;
 use infra_common::util::{mkdir, write_atomic};
 use infra_proto::hex;
+use infra_proto::version::{name, split, tag};
 use infra_proto::webauthn::sha256;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,16 @@ const STOPPED: &str = "/boot/config/infra-agent/stopped";
 const JOIN_LOG: &str = "/var/log/infra-agent/join.log";
 const HERE: &str = env!("CARGO_PKG_VERSION");
 
+/// « 0.10.12.build-02 » : seul le dashboard sait si elle est vérifiée.
+fn known() -> String {
+    name::<&str>(HERE, None)
+}
+
+/// Unraid compare les versions lettre à lettre : 0.10.12.02.
+fn shown() -> String {
+    split(HERE).map_or_else(|| HERE.into(), |(n, b)| format!("{n}.{b:02}"))
+}
+
 const FILES: &[(&str, &[u8])] = &[
     ("Infraligator.page", include_bytes!("../plugin/Infraligator.page")),
     ("README.md", include_bytes!("../plugin/README.md")),
@@ -33,8 +44,8 @@ const FILES: &[(&str, &[u8])] = &[
 /// Le fichier .plg de cette version. `url` : où Unraid prend le programme s'il
 /// n'est pas déjà sur la clé USB ; dans les deux cas il vérifie l'empreinte.
 fn plg(sha: &str, url: &str) -> String {
-    let url = if url.is_empty() { String::new() } else { format!("<URL>{url}/download/v{HERE}/infra-agent-x86_64</URL>\n") };
-    include_str!("../plugin/infraligator.plg").replace("@VERSION@", HERE).replace("@SHA256@", sha).replace("@URL@", &url)
+    let url = if url.is_empty() { String::new() } else { format!("<URL>{url}/download/{}/infra-agent-x86_64</URL>\n", tag(HERE)) };
+    include_str!("../plugin/infraligator.plg").replace("@VERSION@", HERE).replace("@SHOWN@", &shown()).replace("@SHA256@", sha).replace("@URL@", &url)
 }
 
 fn home() -> &'static str {
@@ -152,10 +163,10 @@ async fn status(cfg: Option<&Config>) -> serde_json::Value {
         None => None,
     };
     json!({
-        "version": HERE, "linked": cfg.is_some(), "running": alive("run").await, "stopped": stopped(),
+        "version": known(), "linked": cfg.is_some(), "running": alive("run").await, "stopped": stopped(),
         "joining": alive("join").await, "join_log": join.trim(), "route": route,
         "listen": cfg.map(|c| c.listen), "dashboard": cfg.map(|c| c.allowed_ips.clone()).unwrap_or_default(),
-        "actions": cfg.is_some_and(|c| c.actions_enabled),
+        "actions": cfg.is_some_and(|c| c.actions_enabled), "terminal": cfg.is_some_and(|c| c.terminal),
     })
 }
 
@@ -174,12 +185,12 @@ pub async fn command(path: &Path, args: &[String]) -> Result<(), BoxError> {
             web()?;
             install::leave_go()?;
             if !path.exists() {
-                println!("Infraligator {HERE} est installé. Ouvre Réglages, Infraligator (Settings, Infraligator) pour le relier à ton dashboard.");
+                println!("Infraligator {} est installé. Ouvre Réglages, Infraligator (Settings, Infraligator) pour le relier à ton dashboard.", known());
             } else if stopped() {
-                println!("Infraligator {HERE} est installé. L'agent reste arrêté, comme tu l'as demandé.");
+                println!("Infraligator {} est installé. L'agent reste arrêté, comme tu l'as demandé.", known());
             } else {
                 start().await?;
-                println!("Infraligator {HERE} est installé, l'agent démarre.");
+                println!("Infraligator {} est installé, l'agent démarre.", known());
             }
         }
         ("status", _) => println!("{}", status(cfg().ok().as_ref()).await),
@@ -205,6 +216,24 @@ pub async fn command(path: &Path, args: &[String]) -> Result<(), BoxError> {
             }
             println!("{}", if c.actions_enabled { "Actions signées permises." } else { "Lecture seule." });
         }
+        ("terminal", on @ ("on" | "off")) => {
+            let mut c = cfg()?;
+            c.terminal = on == "on";
+            if c.terminal {
+                crate::shell::host_ready().map_err(|e| {
+                    if e.to_string() == "no_password" {
+                        "root n'a pas de mot de passe sur ce serveur : mets-en un d'abord (Utilisateurs, root)".into()
+                    } else {
+                        e
+                    }
+                })?;
+            }
+            c.save(path)?;
+            if !stopped() {
+                start().await?;
+            }
+            println!("{}", if c.terminal { "Terminal permis : chaque ouverture demandera ta clé, puis le mot de passe root." } else { "Terminal fermé." });
+        }
         ("join", code) => {
             infra_common::enroll::join_token(code).ok_or("code illisible : 16 signes, comme ABCD-EFGH-JKMN-PQRS")?;
             if alive("join").await {
@@ -226,7 +255,7 @@ pub async fn command(path: &Path, args: &[String]) -> Result<(), BoxError> {
             let l: Vec<&str> = l.lines().collect();
             println!("{}", if l.is_empty() { "(vide)".to_owned() } else { l[l.len().saturating_sub(60)..].join("\n") });
         }
-        _ => return Err("plugin boot | status | start | stop | actions on|off | join CODE | cancel | log | file ADRESSE".into()),
+        _ => return Err("plugin boot | status | start | stop | actions on|off | terminal on|off | join CODE | cancel | log | file ADRESSE".into()),
     }
     Ok(())
 }
@@ -238,9 +267,9 @@ mod tests {
     #[test]
     fn plugin_file() {
         let with = plg("ab12", "https://example.com/releases");
-        assert!(with.contains(&format!("<URL>https://example.com/releases/download/v{HERE}/infra-agent-x86_64</URL>\n<SHA256>ab12</SHA256>")));
+        assert!(with.contains(&format!("<URL>https://example.com/releases/download/{}/infra-agent-x86_64</URL>\n<SHA256>ab12</SHA256>", tag(HERE))));
         let without = plg("ab12", "");
-        assert!(!without.contains("<URL>") && !without.contains('@') && without.contains(&format!("version=\"{HERE}\"")));
+        assert!(!without.contains("<URL>") && !without.contains('@') && without.contains(&format!("version=\"{}\"", shown())));
         // Unraid doit pouvoir le lire : pas de « & » ni de « < » dans les scripts.
         assert!(!without.contains('&') && without.matches("<INLINE>").count() == 2);
     }

@@ -35,10 +35,25 @@ pub struct File {
     pub minisig: String,
 }
 
+/// Où en est cette liste. Écrit **dans** la liste signée : ni GitHub ni personne
+/// d'autre ne peut faire passer une version en test pour une version vérifiée.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Test,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct List {
     pub v: u32,
+    /// Absent : version vérifiée, pour tous.
+    #[serde(default)]
+    pub channel: Option<Channel>,
+    /// Versions où une faille a été trouvée : plus proposées, et signalées à
+    /// ceux qui les ont.
+    #[serde(default)]
+    pub withdrawn: Vec<String>,
     /// De la plus récente à la plus ancienne.
     pub releases: Vec<Release>,
     /// Fichiers de la version la plus récente.
@@ -61,6 +76,10 @@ pub fn plain(n: &str) -> bool {
 }
 
 impl List {
+    pub fn testing(&self) -> bool {
+        self.channel == Some(Channel::Test)
+    }
+
     pub fn latest(&self) -> &str {
         self.releases.first().map_or("", |r| &r.version)
     }
@@ -73,6 +92,7 @@ impl List {
             && !l.releases.is_empty()
             && l.releases.iter().all(|r| version(&r.version).is_some())
             && l.releases.windows(2).all(|w| newer(&w[0].version, &w[1].version))
+            && l.withdrawn.iter().all(|v| version(v).is_some())
             && l.files.iter().all(|(n, f)| plain(n) && f.size <= MAX as u64 && f.sha256.len() == 64 && f.sha256.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
             // Une vieille signature d'un autre fichier ne peut pas servir ici.
             && comment == format!("infraligator-versions {}", l.latest());

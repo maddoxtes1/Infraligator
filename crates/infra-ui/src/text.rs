@@ -61,6 +61,10 @@ pub fn explain(e: &str) -> String {
             t("La signature n'est pas celle du projet : rien n'a été installé.", "The signature is not the project's: nothing was installed.")
         }
         "bad_release_list" => t("La liste des versions est illisible.", "The release list is unreadable."),
+        "test_release" => t(
+            "Le site ne propose qu'une version en test, et ce dashboard n'en veut pas : elle est ignorée.",
+            "The site only offers a test version, and this dashboard does not want those: it was ignored.",
+        ),
         "older_release_list" => t(
             "Le site a donné une liste plus vieille que celle déjà connue : elle est ignorée.",
             "The site served an older list than the one already known: it was ignored.",
@@ -81,6 +85,22 @@ pub fn explain(e: &str) -> String {
         "same_passkey" => t("Il faut deux passkeys différentes.", "The two passkeys must be different."),
         "password_short" => t("Il faut au moins 12 caractères.", "At least 12 characters are needed."),
         "bad_code" => t("Code incorrect ou expiré.", "Wrong or expired code."),
+        "no_password" => t(
+            "Root n'a pas de mot de passe sur cet Unraid. Mets-en un d'abord : dans Unraid, Utilisateurs, root.",
+            "Root has no password on this Unraid. Set one first: in Unraid, Users, root.",
+        ),
+        "bad_user" => t(
+            "Nom de compte invalide : lettres minuscules, chiffres et tirets, et pas root.",
+            "Invalid account name: lowercase letters, digits and dashes, and not root.",
+        ),
+        "no_shell" => t(
+            "Ce docker n'a pas de shell : aucune commande ne peut y être tapée. C'est voulu par ceux qui l'ont fait.",
+            "This container has no shell: no command can be typed in it. Its makers chose so.",
+        ),
+        "box_powers" => t(
+            "Pas de terminal ici : ce docker peut commander toute la machine. Passe par le terminal de la machine.",
+            "No terminal here: this container can control the whole machine. Use the machine's terminal.",
+        ),
         "bad_tar" => t(
             "Ce fichier n'est pas une image Docker. Fais-le avec « docker save NOM:VERSION -o fichier.tar ».",
             "This file is not a Docker image. Make it with \"docker save NAME:VERSION -o file.tar\".",
@@ -262,6 +282,8 @@ pub fn action_name(a: &str) -> &str {
         "agent.update" => t("Mettre à jour l'agent", "Update the agent"),
         "signers.update" => t("Changer les clés autorisées à signer", "Change the keys allowed to sign"),
         "ssh.open" => t("Ouvrir un terminal", "Open a terminal"),
+        "host.shell" => t("Ouvrir le terminal d'Unraid", "Open the Unraid terminal"),
+        "container.shell" => t("Ouvrir un terminal dans un docker", "Open a terminal in a container"),
         _ => a,
     }
 }

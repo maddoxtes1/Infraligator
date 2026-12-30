@@ -303,3 +303,4 @@ export const place = (at) => {
   if (y + h > innerHeight - 8) { if (r.top - h - 8 > 0) y = r.top - h - 8; else { y = Math.max(8, innerHeight - h - 8); x = r.right + 8 + p.offsetWidth < w ? r.right + 8 : r.left - p.offsetWidth - 8; } }
   p.style.left = `${Math.max(12, Math.min(x, w - p.offsetWidth - 12)) - o.left}px`; p.style.top = `${y - o.top}px`;
 };
+export const log_end = (id) => { setTimeout(() => { const e = document.getElementById(id); if (e) e.scrollTop = e.scrollHeight; }, 60); };

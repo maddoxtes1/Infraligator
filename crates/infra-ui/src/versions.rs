@@ -200,7 +200,7 @@ pub fn news(a: App) -> impl IntoView {
                     return None;
                 }
                 Some(view! {
-                    <div class="card news"><div class="row between"><h2>{format!("{} {VERSION}", t("Nouveau dans la", "New in"))}</h2><button type="button" class="chip" aria-label=t("Fermer", "Close") on:click=move |_| close()>"✕"</button></div>
+                    <div class="card news"><div class="row between"><h2>{format!("{} {}", t("Nouveau dans la", "New in"), a.release(VERSION))}</h2><button type="button" class="chip" aria-label=t("Fermer", "Close") on:click=move |_| close()>"✕"</button></div>
                         <ul>{l.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul>
                         <a href="/versions" on:click=move |_| js::remember("news", VERSION)>{t("Tout voir", "See all")}</a></div>
                 })
@@ -209,11 +209,11 @@ pub fn news(a: App) -> impl IntoView {
     }
 }
 
-fn changes(r: &Value, from: &str) -> AnyView {
+fn changes(a: App, r: &Value, from: &str) -> AnyView {
     let key = if lang() == "en" { "en" } else { "fr" };
     let one = |x: &Value| {
         let l = x[key].as_array().filter(|l| !l.is_empty()).or(x["fr"].as_array()).cloned().unwrap_or_default();
-        view! { <section class="part-of"><h3>{text_of(&x["version"])}<span class="muted small">{format!(" · {}", text_of(&x["date"]))}</span></h3><ul>{l.iter().map(|p| view! { <li>{text_of(p)}</li> }).collect_view()}</ul></section> }
+        view! { <section class="part-of"><h3>{a.release(&text_of(&x["version"]))}<span class="muted small">{format!(" · {}", text_of(&x["date"]))}</span></h3><ul>{l.iter().map(|p| view! { <li>{text_of(p)}</li> }).collect_view()}</ul></section> }
     };
     let all: Vec<Value> = r["releases"].as_array().cloned().unwrap_or_default();
     if all.is_empty() {
@@ -238,10 +238,14 @@ pub fn page() -> impl IntoView {
     let a = app();
     let v = RwSignal::new(Value::Null);
     let steps: Steps = RwSignal::new(BTreeMap::new());
-    let (busy, auto) = (RwSignal::new(false), RwSignal::new(true));
+    let (busy, auto, test) = (RwSignal::new(false), RwSignal::new(true), RwSignal::new(false));
     let load = move || async move {
         if let Ok(r) = a.get("/api/releases").await {
-            let _ = auto.try_set(r["auto"] == true);
+            // Une case cochée mais pas encore enregistrée ne doit pas se décocher seule.
+            if v.try_with_untracked(|o| o["auto"] != r["auto"] || o["test"] != r["test"]) == Some(true) {
+                let _ = auto.try_set(r["auto"] == true);
+                let _ = test.try_set(r["test"] == true);
+            }
             let _ = v.try_set(r);
         }
     };
@@ -254,6 +258,8 @@ pub fn page() -> impl IntoView {
     let dash = Memo::new(move |_| {
         v.with(|r| (text_of(&r["dashboard"]["version"]), text_of(&r["latest"]), r["dashboard"]["can"] == true, r["dashboard"]["docker"] == true))
     });
+    // Versions où le projet a trouvé une faille.
+    let bad = move |x: &str| v.with(|r| r["withdrawn"].as_array().is_some_and(|l| l.iter().any(|w| w == x)));
     let state = move |x: &Line| {
         let s = steps.with(|m| m.get(&x.id).cloned());
         match s {
@@ -263,6 +269,7 @@ pub fn page() -> impl IntoView {
             Some((Step::Failed, e)) => view! { {badge("critical", t("Échec", "Failed"))}<div class="small">{e}</div> }.into_any(),
             Some((Step::Skipped, _)) => badge("", t("Pas touchée", "Not touched")),
             None if x.now.is_empty() => badge("", t("Version inconnue", "Unknown version")),
+            None if bad(&x.now) => badge("critical", t("Version retirée", "Withdrawn version")),
             None if x.to.is_some() => badge("warning", t("Mise à jour disponible", "Update available")),
             None => badge("good", t("À jour", "Up to date")),
         }
@@ -289,8 +296,9 @@ pub fn page() -> impl IntoView {
         {tabs("/versions")}
         <div class="card"><h2>"Dashboard"</h2>
             {move || { let (cur, last, can, docker) = dash.get(); let new = older(&cur, &last); let to = last.clone(); view! {
-                <div class="row between"><div class="row"><b class="num">{cur}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {last}", t("Nouvelle version :", "New version:"))) } else { badge("good", t("À jour", "Up to date")) }}</div>
+                <div class="row between"><div class="row"><b class="num">{a.release(&cur)}</b>{if last.is_empty() { ().into_any() } else if new { badge("warning", format!("{} {}", t("Nouvelle version :", "New version:"), a.release(&last))) } else if bad(&cur) { badge("critical", t("Version retirée", "Withdrawn version")) } else { badge("good", t("À jour", "Up to date")) }}{move || v.with(|r| r["testing"] == true).then(|| badge("warning", t("Version en test", "Test version")))}</div>
                 {(new && can).then(|| view! { <span class:busy=move || busy.get()>{move || busy.get().then(|| view! { <span class="small muted" role="status">{t("En cours, garde cette page ouverte. ", "In progress, keep this page open. ")}</span> })}{button(t("Mettre à jour le dashboard", "Update the dashboard"), "primary", move || { let to = to.clone(); async move { if busy.get_untracked() { return Ok(()); } renew(a, to, busy).await } })}</span> })}</div>
+                {(bad(&cur) || list.with(|l| l.iter().any(|x| bad(&x.now)))).then(|| view! { <p class="note bad" role="alert">{t("Une faille a été trouvée dans une version que tu utilises, et elle a été retirée. Installe la version suivante dès qu'elle est proposée ici.", "A vulnerability was found in a version you use, and it was withdrawn. Install the next version as soon as it is offered here.")}</p> })}
                 {(new && can).then(|| view! { <p class="small muted">{t("Il s'arrête environ 10 secondes. Tes machines continuent. S'il ne redémarre pas, l'ancienne version et tes données reviennent toutes seules.", "It stops for about 10 seconds. Your machines keep running. If it does not start again, the old version and your data come back by themselves.")}</p> })}
                 {(new && !can).then(|| if docker {
                     view! { <p>{t("Sur son serveur, dans le dossier du projet :", "On its server, in the project folder:")}</p><pre>"git pull && docker compose -f deploy/compose.yml up -d --build"</pre> }.into_any()
@@ -301,7 +309,9 @@ pub fn page() -> impl IntoView {
             {source}
             {move || v.with(|r| r["source"] == "url").then(|| view! {
                 {check(t("Regarder une fois par jour s'il y a une nouvelle version", "Check once a day for a new version"), auto)}
-                {button(t("Enregistrer", "Save"), "", move || async move { a.config("PUT", "/api/releases", json!({"auto": auto.get_untracked()})).await?; a.say(t("Enregistré", "Saved")); Ok(()) })}
+                {check(t("Recevoir aussi les versions en test", "Also receive test versions"), test)}
+                <p class="small muted">{t("Elles sont signées comme les autres, mais pas encore vérifiées : à garder pour un serveur d'essai.", "They are signed like the others, but not verified yet: keep this for a test server.")}</p>
+                {button(t("Enregistrer", "Save"), "", move || async move { a.config("PUT", "/api/releases", json!({"auto": auto.get_untracked(), "test": test.get_untracked()})).await?; let _ = a.post("/api/releases/check", Value::Null).await; load().await; a.say(t("Enregistré", "Saved")); Ok(()) })}
                 <p class="small muted">{t("Rien n'est envoyé, à part la demande elle-même. Rien ne s'installe sans toi.", "Nothing is sent except the request itself. Nothing is installed without you.")}</p>
             })}
         </div>
@@ -309,10 +319,10 @@ pub fn page() -> impl IntoView {
             {move || { let l = ready(); (!l.is_empty()).then(|| { let n = l.len(); button(if n > 1 { format!("{} ({n})", t("Tout mettre à jour", "Update all")) } else { t("Tout mettre à jour", "Update all").to_owned() }, "primary", move || { let l = l.clone(); async move { if busy.get_untracked() { return Ok(()); } update(a, l, steps, busy).await } }) }) }}</div>
             <p class="small muted">{t("Une machine à la fois. Au premier problème, tout s'arrête et la machine remet son ancienne version. Le dashboard leur envoie le programme : elles n'ont pas besoin d'Internet.", "One machine at a time. At the first problem everything stops and the machine puts its old version back. The dashboard sends them the program: they do not need the Internet.")}</p>
             <div class="scroll"><table id="versions"><tbody>{move || list.with(|l| l.iter().map(|x| { let y = x.clone(); view! {
-                <tr><td><a href=format!("/machines/{}", x.id)>{x.name.clone()}</a></td><td class="num">{x.now.clone()}{x.to.as_ref().map(|n| format!(" → {}", n.0))}</td><td>{state(x)}{x.why.map(|w| view! { <div class="small muted">{w}</div> })}</td>
+                <tr><td><a href=format!("/machines/{}", x.id)>{x.name.clone()}</a></td><td class="num">{a.release(&x.now)}{x.to.as_ref().map(|n| format!(" → {}", a.release(&n.0)))}</td><td>{state(x)}{x.why.map(|w| view! { <div class="small muted">{w}</div> })}</td>
                 <td>{(x.to.is_some() && x.why.is_none()).then(|| button(t("Mettre à jour", "Update"), "", move || { let y = y.clone(); async move { if busy.get_untracked() { return Ok(()); } update(a, vec![y], steps, busy).await } }))}</td></tr> } }).collect_view())}</tbody></table></div>
         </div>
-        <div class="card"><h2>{t("Ce qui a changé", "What changed")}</h2>{move || { let from = list.with(|l| l.iter().filter(|x| !x.now.is_empty()).map(|x| x.now.clone()).chain([dash.get().0]).min_by_key(|v| parts(v))).unwrap_or_default(); v.with(|r| changes(r, &from)) }}</div>
+        <div class="card"><h2>{t("Ce qui a changé", "What changed")}</h2>{move || { let from = list.with(|l| l.iter().filter(|x| !x.now.is_empty()).map(|x| x.now.clone()).chain([dash.get().0]).min_by_key(|v| parts(v))).unwrap_or_default(); v.with(|r| changes(a, r, &from)) }}</div>
         <div class="card" id="thanks"><h2>{t("Merci", "Thank you")}</h2>
             <p>{t("Ces personnes ont trouvé une faille et l'ont signalée en privé. Merci à elles.", "These people found a vulnerability and reported it privately. Thank you.")}</p>
             {if THANKS.is_empty() { view! { <p class="muted">{t("Personne pour l'instant.", "Nobody yet.")}</p> }.into_any() } else {

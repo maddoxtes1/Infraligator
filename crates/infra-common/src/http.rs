@@ -5,6 +5,7 @@
 use crate::tls;
 use hyper::body::{Body as HttpBody, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
+use hyper::upgrade::Upgraded;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::ClientConfig;
@@ -279,8 +280,9 @@ pub async fn get_public(url: &str, limit: usize) -> Result<Reply, BoxError> {
     Err("bad_url".into())
 }
 
-async fn call(c: Call<'_>, trust: &Trust) -> Result<Reply, BoxError> {
-    let (https, host, port, path) = split_url(c.url)?;
+/// Une connexion prête : son autorité et le chemin demandé.
+async fn dial(url: &str, trust: &Trust) -> Result<(Box<dyn Io>, String, String), BoxError> {
+    let (https, host, port, path) = split_url(url)?;
     let io: Box<dyn Io> = match (https, trust) {
         (false, Trust::Mutual(..)) => return Err("mTLS obligatoire".into()),
         (false, _) => Box::new(tcp(&host, port, false).await?),
@@ -290,7 +292,52 @@ async fn call(c: Call<'_>, trust: &Trust) -> Result<Reply, BoxError> {
     };
     let h = if host.contains(':') { format!("[{host}]") } else { host };
     let authority = if port == if https { 443 } else { 80 } { h } else { format!("{h}:{port}") };
+    Ok((io, authority, path))
+}
+
+async fn call(c: Call<'_>, trust: &Trust) -> Result<Reply, BoxError> {
+    let (io, authority, path) = dial(c.url, trust).await?;
     exchange(io, &authority, &path, c.method, c.headers, c.body, c.limit).await
+}
+
+/// Une connexion HTTP devenue un simple tuyau, pour un terminal.
+pub fn io(u: Upgraded) -> TokioIo<Upgraded> {
+    TokioIo::new(u)
+}
+
+/// Comme [`exchange`], mais garde la connexion ouverte après un « 101 ».
+pub async fn dial_upgrade(
+    io: impl Io + 'static,
+    authority: &str,
+    path: &str,
+    method: Method,
+    headers: Vec<(&'static str, String)>,
+    body: String,
+) -> Result<Upgraded, BoxError> {
+    let (mut tx, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
+    tokio::spawn(conn.with_upgrades());
+    let mut req = Request::builder().method(method).uri(path).header("host", authority).header("connection", "Upgrade");
+    if !body.is_empty() {
+        req = req.header("content-type", "application/json");
+    }
+    for (k, v) in headers {
+        req = req.header(HeaderName::from_static(k), HeaderValue::from_str(&v)?);
+    }
+    let res = tx.send_request(req.body(if body.is_empty() { Body::empty() } else { Body::from(body) })?).await?;
+    if res.status() == StatusCode::SWITCHING_PROTOCOLS {
+        return Ok(hyper::upgrade::on(res).await?);
+    }
+    let v: serde_json::Value = read_body(res.into_body(), 64 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("connexion refusée").to_owned().into())
+}
+
+/// Ouvre un tuyau vers un agent, en mTLS.
+pub async fn open_pipe(url: &str, trust: &Trust, headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
+    let go = async {
+        let (io, authority, path) = dial(url, trust).await?;
+        dial_upgrade(io, &authority, &path, Method::GET, headers, String::new()).await
+    };
+    tokio::time::timeout(Duration::from_secs(40), go).await.map_err(|_| "délai dépassé")?
 }
 
 /// Une requête, une réponse, puis fermeture. Sert aussi au socket Docker.

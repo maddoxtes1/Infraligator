@@ -49,6 +49,17 @@ impl Audit {
         Ok(Self { dir: dir.into(), head: Mutex::new(head) })
     }
 
+    /// Rien sur le disque, mais la suite d'une chaîne connue : son numéro et son
+    /// empreinte sont repris, la première entrée nouvelle s'y rattache.
+    pub fn resume(&self, seq: u64, hash: &str) -> bool {
+        let mut head = self.head.lock().unwrap_or_else(|e| e.into_inner());
+        let good = head.0 == 0 && seq > 0 && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        if good {
+            *head = (seq, hash.into());
+        }
+        good
+    }
+
     /// Ajoute une entrée. L'erreur doit empêcher l'action : pas de trace, pas
     /// d'exécution.
     pub fn append(&self, fields: Value) -> std::io::Result<()> {
@@ -144,6 +155,13 @@ mod tests {
         let cut: String = good.lines().filter(|l| !l.contains("\"seq\":4")).map(|l| format!("{l}\n")).collect();
         std::fs::write(f, cut).unwrap();
         assert_eq!(Audit::verify(&dir), Err(5));
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Un journal gardé en mémoire vive repart après un redémarrage, à sa place.
+        let a = Audit::open(&dir).unwrap();
+        let known = "a".repeat(64);
+        assert!(!a.resume(3, "x") && a.resume(41, &known) && !a.resume(50, &known));
+        a.append(json!({"action": "z"})).unwrap();
+        assert_eq!((a.head().0, a.tail(1)[0]["prev"].as_str(), Audit::verify(&dir)), (42, Some(known.as_str()), Ok(42)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

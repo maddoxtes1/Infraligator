@@ -9,6 +9,7 @@ $code = strtoupper(trim($_POST['code'] ?? ''));
 $ops = [
     'status' => ['status'], 'start' => ['start'], 'stop' => ['stop'], 'log' => ['log'], 'cancel' => ['cancel'],
     'actions-on' => ['actions', 'on'], 'actions-off' => ['actions', 'off'],
+    'terminal-on' => ['terminal', 'on'], 'terminal-off' => ['terminal', 'off'],
     'join' => ['join', $code], 'rejoin' => ['join', $code, '--force'],
 ];
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($do) || !isset($ops[$do])) {

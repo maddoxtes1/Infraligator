@@ -322,6 +322,8 @@ pub fn log_line(e: &Value) -> (String, String) {
     let name = match what {
         "config" => t("Réglages du dashboard changés", "Dashboard settings changed"),
         "ssh.session" => "Terminal",
+        "host.session" => t("Terminal d'Unraid", "Unraid terminal"),
+        "docker.session" => t("Terminal d'un docker", "Container terminal"),
         "login" => t("Connexion au dashboard", "Dashboard login"),
         "restart" => action_name("container.restart"),
         w => action_name(w),

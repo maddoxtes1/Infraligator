@@ -2,7 +2,7 @@
   "v": 1,
   "releases": [
     {
-      "version": "0.10.11",
+      "version": "0.10.1101",
       "date": "2026-12-30",
       "fr": [
         "Docker sur Unraid : clique dans « Dossier sur Unraid » pour parcourir tes dossiers, ou écris un nouveau nom et il est créé. Un chemin qui serait perdu au redémarrage est refusé.",
@@ -10,7 +10,16 @@
         "Listes qui défilent : la ligne de titre ne se mélange plus aux autres.",
         "Machines : un Proxmox et son agent sont maintenant une seule ligne, avec les chiffres et les boutons des deux.",
         "Ajouter une machine : le code à usage unique ne reste plus dans l'historique du terminal.",
+        "Docker : un bouton « Terminal » ouvre un terminal dans le docker choisi. Ta clé est demandée à chaque fois, et il n'est pas proposé pour un docker qui peut commander toute la machine.",
+        "Journaux d'un docker : une fenêtre à part, qu'on déplace, réduit et garde ouverte en changeant de page.",
+        "Panneau d'un docker, d'une machine ou d'une VM : les courbes sont directement dedans, et les boutons sont rangés sur deux lignes. Éteint, il n'y a que « Démarrer » en haut.",
+        "Ajouter une machine : une case installe et règle aussi SSH, pour que le terminal marche tout de suite. Aucun mot de passe n'y est accepté, et seul le dashboard y entre.",
+        "Terminal d'Unraid : à permettre dans Unraid, page Infraligator. C'est gardé sur la clé USB. Chaque ouverture demande ta clé, puis le mot de passe root d'Unraid.",
+        "Unraid : plus de fausse alerte « journal d'audit modifié » après un redémarrage.",
         "Première version publiée sur la page GitHub du projet. Le dashboard y trouve maintenant les nouvelles versions tout seul, et n'accepte que celles signées par la clé du projet.",
+        "Page Versions : un choix pour recevoir aussi les versions en test. Sans lui, un dashboard ne voit que les versions vérifiées, même si la page GitHub était piratée.",
+        "Une version en test s'appelle « beta-0.10.11.build-01 », puis « build-02 » après une correction. Une fois vérifiée, c'est « 0.10.11 », avec exactement les mêmes fichiers.",
+        "Si une faille est trouvée dans une version, elle est retirée : elle n'est plus proposée, et les dashboards qui l'ont donnent une alerte.",
         "Rien ne s'installe tout seul : c'est toujours toi qui cliques et qui signes.",
         "Les licences de tous les composants sont jointes à chaque version."
       ],
@@ -20,7 +29,16 @@
         "Scrolling lists: the header row no longer mixes with the others.",
         "Machines: a Proxmox and its agent are now a single line, with the numbers and buttons of both.",
         "Adding a machine: the single-use code no longer stays in the terminal history.",
+        "Docker: a \"Terminal\" button opens a terminal in the chosen container. Your key is asked for each time, and it is not offered for a container that can control the whole machine.",
+        "Logs of a container: a window of its own, which you can move, minimise and keep open while changing pages.",
+        "Panel of a container, machine or VM: the charts are right inside, and the buttons sit on two rows. When off, only \"Start\" is at the top.",
+        "Adding a machine: a checkbox also installs and sets up SSH, so the terminal works right away. No password is accepted there, and only the dashboard gets in.",
+        "Unraid terminal: to be allowed in Unraid, Infraligator page. It is kept on the USB key. Each opening asks for your key, then the Unraid root password.",
+        "Unraid: no more false \"audit log altered\" alert after a reboot.",
         "First version published on the project's GitHub page. The dashboard now finds new versions there by itself, and accepts only those signed with the project's key.",
+        "Versions page: a choice to also receive test versions. Without it, a dashboard only sees verified versions, even if the GitHub page were hacked.",
+        "A test version is called \"beta-0.10.11.build-01\", then \"build-02\" after a fix. Once verified it is \"0.10.11\", with exactly the same files.",
+        "If a vulnerability is found in a version, it is withdrawn: it is no longer offered, and dashboards that have it raise an alert.",
         "Nothing installs by itself: you still click and sign.",
         "The licences of all components come with every version."
       ]

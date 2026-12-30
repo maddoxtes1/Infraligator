@@ -3,6 +3,7 @@
 //! infra-agent : le service posé sur chaque machine. Sans argument, il liste ses commandes.
 #![forbid(unsafe_code)]
 
+mod chain;
 mod compose_check;
 mod config;
 mod docker;
@@ -18,6 +19,7 @@ mod plugin;
 mod privileged;
 mod recipe;
 mod server;
+mod shell;
 mod sshkeys;
 mod stacks;
 mod system;
@@ -39,7 +41,8 @@ const HELP: &str = "infra-agent — agent du dashboard d'infra
                        (jeton et code acceptés aussi par INFRA_TOKEN et INFRA_CODE)
   signers show         empreintes des clés autorisées à signer
   signers reset        oublie toutes les clés (root) ; il faut ensuite réenrôler
-  sshd-setup USER      active le terminal web pour USER (root)
+  sshd-setup USER      active le terminal web pour USER (root) ; --create : le crée,
+                       et installe le serveur SSH, s'ils manquent
   update FICHIER|-     installe une version plus récente, signée par le projet (root)
   audit verify         vérifie la chaîne du journal d'audit
   install | uninstall  installe ou retire le service (root)
@@ -127,6 +130,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
                 from: Some(cli.need("--from")?.parse()?),
                 mode,
                 etc,
+                terminal: cli.opt("--terminal").map(str::to_owned),
                 force: cli.0.iter().any(|a| a == "--force"),
                 system,
             })
@@ -148,6 +152,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
                 from: None,
                 mode,
                 etc,
+                terminal: cli.opt("--terminal").map(str::to_owned),
                 force: cli.0.iter().any(|a| a == "--force"),
                 system: true,
             })
@@ -169,7 +174,12 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
         }
         ("sshd-setup", user) => {
             root()?;
-            install::sshd_setup(&Config::load(&path)?, &path, user).await
+            let cfg = Config::load(&path)?;
+            if cli.0.iter().any(|a| a == "--create") {
+                install::sshd_install(cfg.mode, user).await?;
+            }
+            install::sshd_setup(&cfg, &path, user).await?;
+            install::must("systemctl", &["restart", "infra-agent"]).await
         }
         ("audit", "verify") => match infra_common::audit::Audit::verify(&Config::load(&path)?.log_dir) {
             Ok(n) => {

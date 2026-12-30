@@ -47,7 +47,7 @@ pub fn etc_dir(mode: Mode) -> PathBuf {
     if mode == Mode::Unraid { "/boot/config/infra-agent".into() } else { "/etc/infra-agent".into() }
 }
 
-async fn must(program: &str, args: &[&str]) -> Result<(), BoxError> {
+pub async fn must(program: &str, args: &[&str]) -> Result<(), BoxError> {
     let o = exec::run(program, args, 60).await;
     if o.ok { Ok(()) } else { Err(format!("{program} {} : {}", args.join(" "), o.text()).into()) }
 }
@@ -191,7 +191,12 @@ pub async fn uninstall(mode: Mode, by_unraid: bool) -> Result<(), BoxError> {
             let _ = std::fs::remove_file(Path::new(UNIT_DIR).join(n));
         }
         exec::run("systemctl", &["daemon-reload"], 60).await;
-        if std::fs::remove_file(SSHD).is_ok() {
+        if std::fs::read_to_string(SSHD).is_ok_and(|t| t.starts_with(LOCK)) {
+            // Retirer ce réglage ouvrirait aux mots de passe un serveur que nous
+            // avons installé : il est arrêté, et reste fermé.
+            exec::run("systemctl", &["disable", "--now", "ssh.socket", "ssh.service"], 30).await;
+            println!("Le serveur SSH installé avec le terminal est arrêté. Ses règles restent dans {SSHD}.");
+        } else if std::fs::remove_file(SSHD).is_ok() {
             exec::run("systemctl", &["reload", "ssh"], 30).await;
         }
         exec::run("userdel", &["infra-agent"], 30).await;
@@ -207,34 +212,121 @@ pub async fn uninstall(mode: Mode, by_unraid: bool) -> Result<(), BoxError> {
     Ok(())
 }
 
+const LOCK: &str = "# Serveur SSH installé par infra-agent : aucun mot de passe, pas de root.\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n";
+
+/// Le réglage de `sshd`. `alone` : c'est nous qui l'avons installé, personne
+/// d'autre n'y entre.
+fn sshd_text(user: &str, from: &[String], alone: bool) -> String {
+    let mut out = String::new();
+    if alone {
+        let who = if from.is_empty() { user.to_owned() } else { from.iter().map(|f| format!("{user}@{f}")).collect::<Vec<_>>().join(" ") };
+        out = format!("{LOCK}AllowUsers {who}\n");
+    }
+    if !from.is_empty() {
+        out += &format!(
+            "# Écrit par infra-agent. Clés éphémères signées, une connexion chacune.\nMatch User {user} Address {}\n    PubkeyAuthentication yes\n    AuthenticationMethods publickey\n    DisableForwarding yes\n    PermitTunnel no\n    PermitUserRC no\n    AuthorizedKeysCommand {} keys %u %f\n    AuthorizedKeysCommandUser infra-agent\nMatch all\n",
+            from.join(","),
+            crate::privileged::BINARY
+        );
+    }
+    out
+}
+
+/// Écrit notre réglage. S'il est refusé, l'ancien revient.
+async fn put_sshd(text: &str) -> Result<(), BoxError> {
+    mkdir(Path::new("/etc/ssh/sshd_config.d"), 0o755)?;
+    let old = std::fs::read(SSHD).ok();
+    write_atomic(Path::new(SSHD), text.as_bytes(), 0o644)?;
+    if !sshd_here() {
+        return Ok(());
+    }
+    // Là où `sshd` n'est lancé qu'à la première connexion, ce dossier manque encore.
+    mkdir(Path::new("/run/sshd"), 0o755)?;
+    let t = exec::run("sshd", &["-t"], 10).await;
+    if !t.ok {
+        match old {
+            Some(o) => write_atomic(Path::new(SSHD), &o, 0o644)?,
+            None => std::fs::remove_file(SSHD)?,
+        }
+        return Err(format!("sshd refuse la configuration : {}", t.text()).into());
+    }
+    Ok(())
+}
+
+fn sshd_here() -> bool {
+    Path::new("/usr/sbin/sshd").exists()
+}
+
+fn has_user(user: &str) -> Result<bool, BoxError> {
+    Ok(std::fs::read_to_string("/etc/passwd")?.lines().any(|l| l.split(':').next() == Some(user)))
+}
+
+/// Le compte et le serveur SSH du terminal, s'ils manquent. Le réglage est écrit
+/// **avant** l'installation : `sshd` ne démarre jamais ouvert au réseau.
+pub async fn sshd_install(mode: Mode, user: &str) -> Result<(), BoxError> {
+    if matches!(mode, Mode::Proxmox | Mode::Unraid) {
+        return Err("pas de SSH à installer ici".into());
+    }
+    if user == "root" || !infra_proto::action::valid_name(user) {
+        return Err("compte refusé pour le terminal".into());
+    }
+    if !has_user(user)? {
+        must("useradd", &["--create-home", "--shell", "/bin/bash", user]).await?;
+        println!("Compte « {user} » créé, sans mot de passe : il sert au terminal du dashboard.");
+    }
+    if sshd_here() {
+        return Ok(());
+    }
+    if !Path::new("/usr/bin/apt-get").exists() {
+        return Err("installe d'abord le serveur SSH de ta distribution".into());
+    }
+    println!("Installation du serveur SSH…");
+    put_sshd(&sshd_text(user, &[], true)).await?;
+    // `--force-confold` : ne pose pas de question si une vieille config est restée.
+    let get = ["-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", "openssh-server"];
+    if !exec::run("apt-get", &get, 600).await.ok {
+        exec::run("apt-get", &["update"], 300).await;
+        let r = exec::run("apt-get", &get, 600).await;
+        if !r.ok {
+            std::fs::remove_file(SSHD)?;
+            return Err(format!("openssh-server ne s'installe pas : {}", r.text()).into());
+        }
+    }
+    Ok(())
+}
+
 /// Branche `sshd` sur l'agent pour un seul utilisateur, depuis le dashboard
 /// seulement. La configuration est testée, et retirée si elle est refusée.
 pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<(), BoxError> {
-    if cfg.mode == Mode::Proxmox {
-        return Err("pas de terminal web vers un hôte Proxmox".into());
+    if matches!(cfg.mode, Mode::Proxmox | Mode::Unraid) {
+        return Err(if cfg.mode == Mode::Proxmox {
+            "pas de terminal web vers un hôte Proxmox"
+        } else {
+            "sur Unraid : Réglages, Infraligator, « Permettre le terminal »"
+        }
+        .into());
     }
     let mut c = cfg.clone();
     c.tunable.ssh_user = Some(user.to_owned());
     c.check()?;
-    if !std::fs::read_to_string("/etc/passwd")?.lines().any(|l| l.split(':').next() == Some(user)) {
-        return Err("cet utilisateur n'existe pas".into());
+    if !has_user(user)? {
+        return Err("cet utilisateur n'existe pas (ajoute --create pour le créer)".into());
     }
-    let from = cfg.allowed_ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-    let text = format!(
-        "# Écrit par infra-agent. Clés éphémères signées, une connexion chacune.\nMatch User {user} Address {from}\n    PubkeyAuthentication yes\n    AuthenticationMethods publickey\n    DisableForwarding yes\n    PermitTunnel no\n    PermitUserRC no\n    AuthorizedKeysCommand {} keys %u %f\n    AuthorizedKeysCommandUser infra-agent\nMatch all\n",
-        crate::privileged::BINARY
-    );
-    mkdir(Path::new("/etc/ssh/sshd_config.d"), 0o755)?;
-    write_atomic(Path::new(SSHD), text.as_bytes(), 0o644)?;
-    let t = exec::run("sshd", &["-t"], 10).await;
-    if !t.ok {
+    if !sshd_here() {
+        return Err("aucun serveur SSH ici (ajoute --create pour l'installer)".into());
+    }
+    let from: Vec<String> = cfg.allowed_ips.iter().map(ToString::to_string).collect();
+    let alone = std::fs::read_to_string(SSHD).is_ok_and(|t| t.starts_with(LOCK));
+    put_sshd(&sshd_text(user, &from, alone)).await?;
+    // Certaines distributions ne lisent pas ce dossier : autant le dire ici.
+    let real = exec::run("sshd", &["-T", "-C", &format!("user={user},host=x,addr={}", from[0])], 10).await;
+    if !real.text().to_lowercase().contains(&format!("authorizedkeyscommand {} keys", crate::privileged::BINARY)) {
         std::fs::remove_file(SSHD)?;
-        return Err(format!("sshd refuse la configuration : {}", t.text()).into());
+        return Err("ce serveur SSH ne lit pas /etc/ssh/sshd_config.d : ajoute « Include /etc/ssh/sshd_config.d/*.conf » au début de sshd_config".into());
     }
     c.save(config_path)?;
-    must("systemctl", &["reload", "ssh"]).await?;
-    must("systemctl", &["restart", "infra-agent"]).await?;
-    println!("Terminal web activé pour « {user} », depuis {from} seulement.");
+    must("systemctl", &["reload-or-restart", "ssh"]).await?;
+    println!("Terminal web activé pour « {user} », depuis {} seulement.", from.join(","));
     Ok(())
 }
 
@@ -256,5 +348,16 @@ mod tests {
         let old = format!("{base}{GO_START}\n(while true; do x; done) &\n{GO_END}\nip route add x\n");
         assert_eq!(without_block(&old), format!("{base}ip route add x\n"));
         assert_eq!(without_block(base), base);
+    }
+
+    #[test]
+    fn a_fresh_ssh_server_is_closed_to_the_network() {
+        let first = sshd_text("infra", &[], true);
+        assert!(first.starts_with(LOCK) && first.contains("AllowUsers infra\n") && !first.contains("Match"));
+        let then = sshd_text("infra", &["192.0.2.1".into()], true);
+        assert!(then.starts_with(LOCK) && then.contains("AllowUsers infra@192.0.2.1\nMatch") || then.contains("AllowUsers infra@192.0.2.1\n#"));
+        // Un serveur SSH déjà là garde ses propres règles pour les autres.
+        let old = sshd_text("lea", &["192.0.2.1".into()], false);
+        assert!(!old.contains("AllowUsers") && !old.contains("PasswordAuthentication") && old.contains("Match User lea Address 192.0.2.1\n"));
     }
 }

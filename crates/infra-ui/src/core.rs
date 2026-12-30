@@ -533,6 +533,12 @@ impl App {
         self.policy(id)
     }
 
+    /// Le nom à montrer d'une version d'Infraligator : en test, ou vérifiée.
+    pub fn release(&self, v: &str) -> String {
+        let known: Option<Vec<String>> = self.view.with(|x| serde_json::from_value(x["verified"].clone()).ok());
+        infra_proto::version::name(v, known.as_deref())
+    }
+
     pub fn policy(&self, id: &str) -> Policy {
         self.view.with_untracked(|v| {
             v["machines"]

@@ -10,12 +10,12 @@ const replies = {
   df: '/dev/sda1   64G   31G   33G  49% /', clear: '\x1b[2J\x1b[H',
 };
 window.WebSocket = class {
-  constructor() {
-    this.readyState = 0; this.line = '';
+  constructor(url) {
+    this.at = url.endsWith('/docker') ? 'root@conteneur:/# ' : url.endsWith('/unraid') ? 'root@Tower:~# ' : 'admin@apercu:~$ '; this.readyState = 0; this.line = '';
     setTimeout(() => { this.readyState = 1; this.onopen(); this.print('Terminal simulé : tape « help ».\r\n' + this.prompt()); }, 400);
   }
   close() { if (this.readyState < 3) { this.readyState = 3; this.onclose(); } }
-  prompt() { return 'admin@apercu:~$ '; }
+  prompt() { return this.at; }
   print(s) { this.onmessage({ data: new TextEncoder().encode(s) }); }
   send(d) {
     if (typeof d === 'string') return; // taille de la fenêtre

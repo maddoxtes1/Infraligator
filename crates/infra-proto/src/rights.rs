@@ -49,6 +49,8 @@ pub fn needed(action: &str, params: &Value) -> Option<&'static str> {
         "parity.check" | "parity.pause" | "parity.resume" => "parity",
         "agent.update" => "agent",
         "ssh.open" => "terminal",
+        // Un terminal dans un docker, ou sur Unraid, peut tout y faire.
+        "container.shell" | "host.shell" => return None,
         // Élargir les dossiers permis reviendrait à se donner plus de droits.
         "agent.config" => match params.as_object() {
             Some(m) if !m.keys().any(|k| CRITICAL_CONFIG_KEYS.contains(&k.as_str())) => "config",
@@ -163,7 +165,7 @@ mod tests {
         );
         // Aucune action connue n'est oubliée par hasard.
         let none: Vec<&str> = ACTIONS.iter().map(|a| a.0).filter(|a| needed(a, &json!({"do": "start"})).is_none()).collect();
-        assert_eq!(none, ["signers.update"]);
+        assert_eq!(none, ["signers.update", "container.shell", "host.shell"]);
     }
 
     #[test]

@@ -92,6 +92,10 @@ pub const ACTIONS: &[(&str, Level)] = &[
     ("agent.update", Level::Critique),
     ("signers.update", Level::Critique),
     ("ssh.open", Level::Critique),
+    // Un terminal dans un docker : jamais assoupli par la politique.
+    ("container.shell", Level::Critique),
+    // Le terminal d'Unraid : il finit en root, après son mot de passe.
+    ("host.shell", Level::Critique),
     // Réglages du dashboard lui-même (agent = "dashboard") : un cookie volé ne
     // suffit pas, il faut aussi la clé de session déléguée par la passkey n° 2.
     ("dash.config", Level::Courant),
@@ -209,6 +213,11 @@ mod tests {
         assert_eq!(required_level("stack.up", &json!({}), &hard), Some(Level::Sensible));
         assert!(!can_raise("read") && !can_raise("dash.config") && !can_raise("x") && can_raise("stack.up"));
         assert_eq!(required_level("ssh.open", &json!({}), &lax), Some(Level::Sensible));
+        // Les terminaux qui passent par l'agent ne s'assouplissent pas.
+        for shell in ["container.shell", "host.shell"] {
+            assert_eq!(required_level(shell, &json!({}), &lax), Some(Level::Critique));
+            assert!(requires_direct(shell, Level::Critique));
+        }
     }
 
     #[test]
