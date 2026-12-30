@@ -40,6 +40,16 @@ CREATE INDEX key_uses_key ON key_uses(key, id);
 
 pub struct Db(Mutex<Connection>);
 
+/// Courbes de détail, gardées 30 jours : chaque cœur, réseau et disque de chaque docker.
+pub const DETAIL: &str =
+    "series GLOB 'agent:*:core:*' OR series GLOB 'agent:*:box:*:net*' OR series GLOB 'agent:*:box:*:read' OR series GLOB 'agent:*:box:*:write'";
+
+/// La même règle, pour choisir où lire une courbe.
+pub fn detail(series: &str) -> bool {
+    let p: Vec<&str> = series.split(':').collect();
+    matches!(p[..], ["agent", _, "core", _] | ["agent", _, "box", _, "netin" | "netout" | "read" | "write"])
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self, BoxError> {
         let c = Connection::open(path)?;
@@ -139,6 +149,17 @@ pub fn temp() -> Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_rule_is_the_same_in_sql() {
+        let d = temp();
+        let l = ["agent:m:cpu", "agent:m:core:0", "agent:m:box:plex:cpu", "agent:m:box:plex:mem", "agent:m:box:plex:netin", "agent:m:box:plex:netout"];
+        for s in l.into_iter().chain(["agent:m:box:plex:read", "agent:m:box:plex:write", "agent:m:netin", "agent:m:disk:/core:/x", "proxmox:1:pve:netin"]) {
+            let sql = d.one(&format!("SELECT ({DETAIL}) AS x FROM (SELECT ?1 AS series)"), [s]).unwrap().unwrap()["x"] == 1;
+            assert_eq!(sql, detail(s), "{s}");
+        }
+        assert!(detail("agent:m:core:0") && !detail("agent:m:box:plex:cpu"));
+    }
 
     #[test]
     fn settings_and_json_rows() {

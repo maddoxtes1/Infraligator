@@ -26,6 +26,8 @@ pub enum Sort {
     Linux,
     /// Une VM vue seulement par Proxmox.
     Guest,
+    /// Un seul docker.
+    Box,
     All,
 }
 
@@ -35,6 +37,8 @@ pub struct Source {
     pub id: String,
     pub sort: Sort,
     pub name: String,
+    /// Un docker : la machine où il tourne.
+    pub on: String,
     /// Sinon, le mot de son état.
     pub down: Option<&'static str>,
 }
@@ -47,9 +51,20 @@ impl Source {
             Sort::Opnsense => "OPNsense",
             Sort::Linux => t("Machine", "Machine"),
             Sort::Guest => t("VM de Proxmox", "Proxmox guest"),
+            Sort::Box => "Docker",
             Sort::All => t("Général", "General"),
         }
     }
+
+    /// Son nom, et ce qui le distingue d'un autre du même nom.
+    pub fn label(&self) -> String {
+        format!("{} ({})", self.name, if self.on.is_empty() { self.kind() } else { &self.on })
+    }
+}
+
+/// `box:machine/nom` : la machine, puis le docker.
+pub fn box_id(src: &str) -> Option<(&str, &str)> {
+    src.strip_prefix("box:")?.split_once('/')
 }
 
 pub fn sources(v: &Value) -> Vec<Source> {
@@ -63,26 +78,40 @@ pub fn sources(v: &Value) -> Vec<Source> {
                 id: format!("proxmox:{}:{node}", i["id"]),
                 sort: Sort::Proxmox,
                 name: node,
+                on: String::new(),
                 down: (!up).then(|| t("injoignable", "unreachable")),
             });
         }
     }
     for m in arr(&v["machines"]).filter(|m| m["state"] == "active") {
         let sort = if m["mode"] == "unraid" { Sort::Unraid } else { Sort::Linux };
-        out.push(Source { id: format!("agent:{}", text_of(&m["id"])), sort, name: text_of(&m["name"]), down: word(m) });
+        out.push(Source { id: format!("agent:{}", text_of(&m["id"])), sort, name: text_of(&m["name"]), on: String::new(), down: word(m) });
     }
     for i in arr(&v["integrations"]).filter(|i| i["type"] == "opnsense" && i["active"] != 0) {
-        out.push(Source { id: format!("opnsense:{}", i["id"]), sort: Sort::Opnsense, name: text_of(&i["name"]), down: word(i) });
+        out.push(Source { id: format!("opnsense:{}", i["id"]), sort: Sort::Opnsense, name: text_of(&i["name"]), on: String::new(), down: word(i) });
     }
     // Les serveurs d'abord, les machines ordinaires ensuite, puis les VM sans agent.
     out.sort_by_key(|s| s.sort == Sort::Linux);
     for i in arr(&v["integrations"]).filter(|i| i["type"] == "proxmox") {
         for g in arr(&i["live"]["data"]["guests"]).filter(|g| machine_of(v, i, g).starts_with("g:")) {
             let down = if i["live"]["ok"] != true { Some("mute") } else { (g["status"] != "running").then_some("off") };
-            out.push(Source { id: format!("vm:{}:{}", i["id"], g["vmid"]), sort: Sort::Guest, name: text_of(&g["name"]), down: down.map(power_word) });
+            out.push(Source {
+                id: format!("vm:{}:{}", i["id"], g["vmid"]),
+                sort: Sort::Guest,
+                name: text_of(&g["name"]),
+                on: String::new(),
+                down: down.map(power_word),
+            });
         }
     }
-    out.push(Source { id: "all".into(), sort: Sort::All, name: t("Tout le homelab", "The whole homelab").into(), down: None });
+    out.extend(docker::all(v).into_iter().map(|c| Source {
+        id: format!("box:{}/{}", c.machine, c.name),
+        sort: Sort::Box,
+        down: (!c.running).then(|| if c.host == "on" { t("arrêté", "stopped") } else { power_word(&c.host) }),
+        name: c.name,
+        on: c.machine_name,
+    }));
+    out.push(Source { id: "all".into(), sort: Sort::All, name: t("Tout le homelab", "The whole homelab").into(), on: String::new(), down: None });
     out
 }
 
@@ -115,6 +144,8 @@ pub enum Unit {
     Rate,
     Ms,
     Plain,
+    /// De 0 à 100.
+    Pct,
 }
 
 #[derive(Clone, PartialEq)]
@@ -236,6 +267,7 @@ fn show(u: Unit, v: f64) -> String {
         Unit::Rate => per(v),
         Unit::Ms => format!("{v:.0} ms"),
         Unit::Plain => format!("{v:.2}"),
+        Unit::Pct => pct(Some(v)),
     }
 }
 
@@ -315,6 +347,9 @@ fn uptime(v: &Value) -> Fact {
 
 /// Tout ce qu'une source peut montrer maintenant.
 pub fn facts(a: App, v: &Value, src: &str) -> Vec<Fact> {
+    if let Some((m, n)) = box_id(src) {
+        return docker::all(v).into_iter().find(|c| c.machine == m && c.name == n).map(|c| one_box(&c)).unwrap_or_default();
+    }
     let mut it = src.splitn(3, ':');
     let (kind, id, more) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
     let inst = |k: &str| arr(&v["integrations"]).find(|i| i["type"] == k && i["id"].as_i64() == id.parse().ok());
@@ -347,6 +382,74 @@ pub fn facts(a: App, v: &Value, src: &str) -> Vec<Fact> {
     l
 }
 
+/// Un seul docker. Arrêté, il n'a plus de chiffres.
+fn one_box(c: &docker::Container) -> Vec<Fact> {
+    let (d, u) = (&c.data, &c.data["usage"]);
+    let at = format!("agent:{}:box:{}:", c.machine, c.name);
+    let on = |k: &str| u[k].as_f64().filter(|_| c.running);
+    let two = |key, name, i: Option<f64>, o: Option<f64>, series: [(&str, &'static str); 2], word| {
+        fact(
+            key,
+            name,
+            Val::Num {
+                text: dash(i.map(per)),
+                detail: o.map(|o| format!("{word} {}", per(o))).unwrap_or_default(),
+                unit: Unit::Rate,
+                series: series.map(|(s, n)| (format!("{at}{s}"), n)).to_vec(),
+            },
+        )
+    };
+    let limit = if c.running { &u["mem_limit"] } else { &Value::Null };
+    let since = d["started_at"].as_str().filter(|_| c.running).map(js::stamp).filter(|s| s.is_finite() && *s > 0.0);
+    let ports: Vec<String> = arr(&d["ports"]).filter_map(|p| p["public"].as_i64()).map(|p| p.to_string()).collect();
+    let mut l = vec![
+        fact(
+            "cpu",
+            t("Processeur", "CPU"),
+            Val::Pct { p: on("cpu_permille").map(|p| p / 10.0), detail: String::new(), series: format!("{at}cpu"), over: 101.0 },
+        ),
+        full("mem", t("Mémoire", "Memory"), &on("mem").into(), limit, bytes, format!("{at}mem"), 95.0),
+        text("memn", t("Mémoire utilisée", "Memory used"), on("mem").map(bytes).unwrap_or_default()),
+        two("net", t("Réseau", "Network"), on("rx"), on("tx"), [("netin", t("Reçoit", "In")), ("netout", t("Envoie", "Out"))], t("envoie", "sends")),
+        two(
+            "io",
+            t("Lecture et écriture", "Read and write"),
+            on("read"),
+            on("write"),
+            [("read", t("Lit", "Read")), ("write", t("Écrit", "Write"))],
+            t("écrit", "writes"),
+        ),
+        text("state", t("État", "State"), state_word(c)),
+        #[allow(clippy::cast_possible_truncation)]
+        text("up", t("En marche depuis", "Running for"), since.map(|s| span(now() - s as i64)).unwrap_or_default()),
+        text("size", t("Place prise", "Space used"), d["size"].as_f64().map(bytes).unwrap_or_default()),
+        text("ports", "Ports", ports.join(", ")),
+        text("image", "Image", text_of(&d["image"])),
+        text("machine", "Machine", c.machine_name.clone()),
+    ];
+    if let Some(s) = &c.stack {
+        l.push(text("stack", "Stack", s.clone()));
+    }
+    l
+}
+
+/// Chaque cœur, avec son graphique.
+fn cores(l: &Value, at: &str) -> Option<Fact> {
+    let rows: Vec<Row> = arr(l)
+        .enumerate()
+        .map(|(i, c)| Row {
+            key: i.to_string(),
+            name: format!("{} {i}", t("Cœur", "Core")),
+            tone: 0,
+            word: String::new(),
+            cells: vec![part(c.as_f64().map(|c| c / 10.0), 95.0)],
+            go: None,
+            series: Some((format!("{at}core:{i}"), Unit::Pct)),
+        })
+        .collect();
+    (!rows.is_empty()).then(|| list("cores", t("Cœurs du processeur", "CPU cores"), &[("p", t("Utilisé", "Used"))], 1, rows))
+}
+
 fn boxes(l: impl Iterator<Item = docker::Container>) -> Vec<Row> {
     l.map(|c| {
         let u = &c.data["usage"];
@@ -368,8 +471,8 @@ fn boxes(l: impl Iterator<Item = docker::Container>) -> Vec<Row> {
                 txt(c.data["image"].as_str().map(|i| i.rsplit('/').next().unwrap_or(i).to_owned()).unwrap_or_default()),
                 txt(c.machine_name.clone()),
             ],
+            series: Some((format!("agent:{}:box:{}:cpu", c.machine, c.name), Unit::Pct)),
             go: Some(Go::Container(c.machine, c.name.clone())),
-            series: None,
             name: c.name,
         }
     })
@@ -816,6 +919,7 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
             over: 95.0,
         },
     ));
+    l.extend(cores(&s["cores"], &at));
     l.push(full("mem", t("Mémoire", "Memory"), &taken.into(), &s["mem_total"], bytes, format!("{at}mem"), 95.0));
     l.push(load(&s["load"], format!("{at}load")));
     if s["swap_total"].as_f64().unwrap_or(0.0) > 0.0 {
@@ -1246,26 +1350,7 @@ fn tower(id: &str, own: &Value, d: &Value, at: &str) -> Vec<Fact> {
                 .collect(),
         ));
     }
-    if arr(&s["cores"]).next().is_some() {
-        l.push(list(
-            "cores",
-            t("Cœurs du processeur", "CPU cores"),
-            &[("p", t("Utilisé", "Used"))],
-            1,
-            arr(&s["cores"])
-                .enumerate()
-                .map(|(i, c)| Row {
-                    key: i.to_string(),
-                    name: format!("{} {i}", t("Cœur", "Core")),
-                    tone: 0,
-                    word: String::new(),
-                    cells: vec![part(c.as_f64().map(|c| c / 10.0), 95.0)],
-                    go: None,
-                    series: None,
-                })
-                .collect(),
-        ));
-    }
+    l.extend(cores(&s["cores"], at));
     l.push(full("flash", t("Clé USB d'Unraid", "Unraid flash drive"), &s["flash"]["used"], &s["flash"]["size"], size, String::new(), 90.0));
     l.push(full("log", t("Journal", "Log"), &s["log"]["used"], &s["log"]["size"], bytes, String::new(), 80.0));
     if s["docker"].is_object() {
@@ -1600,7 +1685,7 @@ fn rows_view(a: App, d: &Datum, name: String, cols: &[(&'static str, &'static st
             let live = |r: &Row| r.cells.iter().find(|c| c.n.is_some()).map_or_else(|| "–".to_owned(), |c| c.text.clone());
             let l = rows.iter().filter_map(|r| {
                 let (s, u) = r.series.clone()?;
-                Some(view! { <div>{curve(a, d, r.name.clone(), live(r), vec![Line { series: s, name: String::new(), live: String::new() }], Some(u))}</div> })
+                Some(view! { <div>{curve(a, d, r.name.clone(), live(r), vec![Line { series: s, name: String::new(), live: String::new() }], (u != Unit::Pct).then_some(u))}</div> })
             });
             view! { <div class="waves">{l.collect_view()}</div> }.into_any()
         }
@@ -1637,12 +1722,13 @@ fn lines_of(who: &str, f: &Fact) -> Vec<Line> {
     }
 }
 
-/// Une couleur par ligne ; au-delà de six, les mêmes en pointillés.
+/// Une couleur par ligne, douze au plus ; les six dernières sont aussi en pointillés,
+/// pour qui distingue mal les couleurs.
 fn line_class(i: usize, of: usize) -> String {
     match (of, i) {
         (1, _) | (2, 0) => "one".into(),
         (2, _) => "two".into(),
-        _ => format!("l{}{}", i % 6, if i > 5 { " dash" } else { "" }),
+        _ => format!("l{}{}", i % 12, if i > 5 { " dash" } else { "" }),
     }
 }
 
@@ -2165,7 +2251,22 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                     &[("net", Chart, 0, 0, 8, 6), ("boxes", Bars, 0, 6, 8, 8)],
                 )
             },
+            kit(t("Cœurs du processeur", "CPU cores"), t("Un par un", "One by one"), 4, 1, &[("cores", Bars, 0, 0, 8, 8)]),
+            kit(
+                t("Graphique de chaque cœur", "Chart of each core"),
+                t("Un petit graphique par cœur", "One small chart per core"),
+                6,
+                0,
+                &[("cores", Chart, 0, 0, 12, 8)],
+            ),
             kit(t("Conteneurs", "Containers"), t("L'état de chacun", "The state of each"), 4, 2, &[("boxes", List, 0, 0, 8, 6)]),
+            kit(
+                t("Graphique de chaque docker", "Chart of each container"),
+                t("Le processeur de chacun", "The CPU of each"),
+                6,
+                0,
+                &[("boxes", Chart, 0, 0, 12, 8)],
+            ),
             kit(
                 t("Place par disque", "Space per disk"),
                 t("Chaque disque, avec son remplissage", "Each disk, and how full it is"),
@@ -2188,6 +2289,37 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                 4,
                 2,
                 &[("cpu", Chart, 0, 0, 8, 5), ("mem", Chart, 0, 5, 8, 5)],
+            ),
+        ],
+        Sort::Box => vec![
+            kit(
+                t("Résumé", "Summary"),
+                t("Processeur, mémoire, réseau, disque", "CPU, memory, network, disk"),
+                4,
+                0,
+                &[
+                    ("cpu", Bar, 0, 0, 8, 2),
+                    ("mem", Bar, 0, 2, 8, 2),
+                    ("net", Num, 0, 4, 4, 2),
+                    ("io", Num, 4, 4, 4, 2),
+                    ("state", Text, 0, 6, 8, 1),
+                    ("up", Text, 0, 7, 8, 1),
+                ],
+            ),
+            kit(t("Deux cercles", "Two rings"), t("Processeur et mémoire", "CPU and memory"), 4, 1, &[("cpu", Ring, 0, 0, 4, 4), ("mem", Ring, 4, 0, 4, 4)]),
+            kit(
+                t("Processeur et mémoire", "CPU and memory"),
+                t("Les deux graphiques", "Both charts"),
+                4,
+                2,
+                &[("cpu", Chart, 0, 0, 8, 5), ("mem", Chart, 0, 5, 8, 5)],
+            ),
+            kit(
+                t("Réseau et disque", "Network and disk"),
+                t("Les deux graphiques", "Both charts"),
+                4,
+                4,
+                &[("net", Chart, 0, 0, 8, 5), ("io", Chart, 0, 5, 8, 5)],
             ),
         ],
         Sort::All => vec![

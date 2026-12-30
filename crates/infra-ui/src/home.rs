@@ -3,7 +3,7 @@
 //! Accueil : des blocs, et dans chacun des données posées où on veut, de
 //! n'importe quelle machine. Rangement et formes : `infra_proto::layout`.
 use crate::core::{App, app};
-use crate::facts::{Fact, Kit, Sort, Source, Val, draw, facts, gone, kits, picked, pictures, sources, view_name, whole};
+use crate::facts::{Fact, Kit, Sort, Source, Val, box_id, draw, facts, gone, kits, picked, pictures, sources, view_name, whole};
 use crate::js;
 use crate::look::{choices, small};
 use crate::parts::{CLICKS, arr, click_name, hours_name, kind_name, listed, only_chart, part_view, stat_names, summary};
@@ -840,6 +840,14 @@ fn add_panel(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, root: NodeRef
             e.src.set(s.id);
         }
     });
+    // La machine choisie, même quand c'est un de ses dockers ; puis ses dockers.
+    let host =
+        Memo::new(move |_| cur.with(|c| c.as_ref().map(|c| box_id(&c.id).map_or_else(|| c.id.clone(), |(m, _)| format!("agent:{m}"))).unwrap_or_default()));
+    let inside = Memo::new(move |_| {
+        let h = host.get();
+        let mine = |s: &Source| box_id(&s.id).is_some_and(|(m, _)| h.strip_prefix("agent:") == Some(m));
+        from.with(|l| l.iter().filter(|s| mine(s)).map(|s| (s.id.clone(), s.name.clone())).collect::<Vec<_>>())
+    });
     let here =
         move |f: &dyn Fn(&[Fact]) -> AnyView| known.with(|k| cur.with(|s| f(s.as_ref().and_then(|s| k.get(&s.id)).map(Vec::as_slice).unwrap_or_default())));
     let word = RwSignal::new(String::new());
@@ -863,8 +871,12 @@ fn add_panel(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, root: NodeRef
         <aside class="panel" aria-label=t("Ajouter", "Add")>
             <div class="row between"><h2>{t("Ajouter", "Add")}</h2><button type="button" class="chip" on:click=move |_| e.adding.set(false)>{t("Fermer", "Close")}</button></div>
             <div class="froms" role="group" aria-label=t("Quelle machine", "Which machine")>
-                <For each=move || from.get() key=|s| (s.id.clone(), s.name.clone()) let(s)>{ let (id, k) = (StoredValue::new(s.id.clone()), s.kind()); view! { <button type="button" aria-pressed=move || cur.with(|c| c.as_ref().is_some_and(|c| id.with_value(|i| *i == c.id))).to_string() on:click=move |_| e.src.set(id.get_value())><b>{if s.sort == Sort::All { k.to_owned() } else { s.name.clone() }}</b><small>{if s.sort == Sort::All { s.name.clone() } else { k.to_owned() }}</small></button> } }</For>
+                <For each=move || from.with(|l| l.iter().filter(|s| s.sort != Sort::Box).cloned().collect::<Vec<_>>()) key=|s| (s.id.clone(), s.name.clone()) let(s)>{ let (id, k) = (StoredValue::new(s.id.clone()), s.kind()); view! { <button type="button" aria-pressed=move || host.with(|h| id.with_value(|i| i == h)).to_string() on:click=move |_| e.src.set(id.get_value())><b>{if s.sort == Sort::All { k.to_owned() } else { s.name.clone() }}</b><small>{if s.sort == Sort::All { s.name.clone() } else { k.to_owned() }}</small></button> } }</For>
             </div>
+            {move || { let l = inside.get(); (!l.is_empty()).then(|| view! { <label class="row nowrap machine"><span>"Docker"</span><select class="grow" on:change:target=move |ev| e.src.set(ev.target().value())>
+                <option value=move || host.get() selected=move || cur.with(|c| c.as_ref().is_none_or(|c| c.sort != Sort::Box))>{t("Toute la machine", "The whole machine")}</option>
+                {l.into_iter().map(|(id, n)| { let i = id.clone(); view! { <option value=id selected=move || cur.with(|c| c.as_ref().is_some_and(|c| c.id == i))>{n}</option> } }).collect_view()}
+            </select></label> }) }}
             <div class="seg" role="group" aria-label=t("Quoi ajouter", "What to add")>
                 <button type="button" aria-pressed=move || (!e.data.get()).to_string() on:click=move |_| e.data.set(false)>{t("Blocs tout prêts", "Ready-made blocks")}</button>
                 <button type="button" aria-pressed=move || e.data.get().to_string() on:click=move |_| e.data.set(true)>{t("Données", "Data")}</button>
@@ -943,8 +955,10 @@ fn owners(e: Edit, from: Memo<Vec<Source>>, now: Memo<Option<(String, Vec<String
         let Some((src, keys)) = now.get() else { return vec![] };
         from.with(|l| {
             l.iter()
-                .filter(|s| s.sort != Sort::All && (s.id == src || keys_of(e, &s.id).iter().any(|k| keys.iter().any(|x| x == k))))
-                .map(|s| (s.id.clone(), format!("{} ({})", s.name, s.kind())))
+                // Un docker se change contre un docker, une machine contre une machine.
+                .filter(|s| s.sort != Sort::All && (s.sort == Sort::Box) == box_id(&src).is_some())
+                .filter(|s| s.id == src || keys_of(e, &s.id).iter().any(|k| keys.iter().any(|x| x == k)))
+                .map(|s| (s.id.clone(), s.label()))
                 .collect::<Vec<_>>()
         })
     })
@@ -962,7 +976,16 @@ fn short(h: u16) -> String {
 
 /// Plusieurs machines dans un seul graphique : une couleur chacune.
 fn crowd(e: Edit, from: Memo<Vec<Source>>, d: Memo<Option<Datum>>, id: u32) -> impl IntoView {
-    let key = Memo::new(move |_| d.with(|d| d.as_ref().map(|d| (String::new(), vec![d.key.clone()]))));
+    // La première machine du graphique dit seulement s'il s'agit de dockers.
+    let key =
+        Memo::new(move |_| d.with(|d| d.as_ref().map(|d| (if box_id(&d.src).is_some() { "box:/".to_owned() } else { String::new() }, vec![d.key.clone()]))));
+    let what = move || {
+        if key.with(|k| k.as_ref().is_some_and(|k| !k.0.is_empty())) {
+            t("Dockers du graphique", "Containers in the chart")
+        } else {
+            t("Machines du graphique", "Machines in the chart")
+        }
+    };
     let can = owners(e, from, key);
     let on = move |s: &str| d.with(|d| d.as_ref().is_some_and(|d| d.src == s || d.with.iter().any(|w| w == s)));
     let flip = move |s: &str| {
@@ -988,8 +1011,8 @@ fn crowd(e: Edit, from: Memo<Vec<Source>>, d: Memo<Option<Datum>>, id: u32) -> i
     };
     move || {
         let l = can.get();
-        (l.len() > 1).then(|| view! { <div class="pick" role="group" aria-label=t("Machines du graphique", "Machines in the chart")><b>{t("Machines du graphique", "Machines in the chart")}</b><div class="row tight">
-            {l.into_iter().map(|(s, n)| { let s = StoredValue::new(s); let n = n.rsplit_once(" (").map_or(n.clone(), |x| x.0.to_owned()); view! { <button type="button" class="chip" aria-pressed=move || s.with_value(|s| on(s)).to_string() on:click=move |_| s.with_value(|s| flip(s))>{n}</button> } }).collect_view()}
+        (l.len() > 1).then(|| view! { <div class="pick" role="group" aria-label=what()><b>{what()}</b><div class="row tight">
+            {l.into_iter().map(|(s, n)| { let s = StoredValue::new(s); let n = if s.with_value(|s| box_id(s).is_some()) { n } else { n.rsplit_once(" (").map_or(n.clone(), |x| x.0.to_owned()) }; view! { <button type="button" class="chip" aria-pressed=move || s.with_value(|s| on(s)).to_string() on:click=move |_| s.with_value(|s| flip(s))>{n}</button> } }).collect_view()}
             <button type="button" class="link small" on:click=move |_| all()>{t("Toutes", "All")}</button>
         </div></div> })
     }
@@ -1004,7 +1027,7 @@ fn whose_box(
     let can = owners(e, from, now);
     move || {
         let (l, cur) = (can.get(), now.with(|n| n.as_ref().map(|n| n.0.clone()).unwrap_or_default()));
-        (l.len() > 1).then(|| view! { <label class="row nowrap machine"><span>"Machine"</span><select class="grow" on:change:target=move |ev| { let s = ev.target().value(); let k = keys_of(e, &s); set(s, k) }>
+        (l.len() > 1).then(|| view! { <label class="row nowrap machine"><span>{if box_id(&cur).is_some() { "Docker" } else { "Machine" }}</span><select class="grow" on:change:target=move |ev| { let s = ev.target().value(); let k = keys_of(e, &s); set(s, k) }>
             {l.into_iter().map(|(id, n)| { let on = id == cur; view! { <option value=id selected=on>{n}</option> } }).collect_view()}
         </select></label> })
     }

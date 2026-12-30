@@ -2,6 +2,22 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.10.7",
+      "date": "2026-12-30",
+      "fr": [
+        "Accueil : la charge de chaque cœur du processeur, en barres ou avec un petit graphique par cœur, pour chaque machine qui a un agent.",
+        "Accueil : chaque docker peut avoir ses propres données dans un bloc : processeur, mémoire, réseau, lecture et écriture, place prise, ports, état.",
+        "Un graphique peut montrer jusqu'à 12 dockers ensemble, et une liste de dockers peut devenir un graphique par docker.",
+        "Graphiques : une couleur différente pour chacune des 12 lignes possibles."
+      ],
+      "en": [
+        "Home page: the load of each CPU core, as bars or with a small chart per core, for every machine with an agent.",
+        "Home page: each container can have its own data in a block: CPU, memory, network, read and write, space used, ports, state.",
+        "A chart can show up to 12 containers together, and a list of containers can become one chart per container.",
+        "Charts: a different color for each of the 12 possible lines."
+      ]
+    },
+    {
       "version": "0.10.6",
       "date": "2026-12-30",
       "fr": [

@@ -73,8 +73,8 @@ fn metrics(query: &str) -> Value {
             let v = if flat { 42.0 + s / 40.0 + day * 2.0 + noise } else { 22.0 + s / 80.0 + day * 9.0 + noise * 7.0 };
             let end = name.rsplit(':').next().unwrap_or("");
             let scale = match end {
-                "netin" | "net" | "in" => 200_000.0,
-                "netout" | "out" => 25_000.0,
+                "netin" | "net" | "in" | "read" => 200_000.0,
+                "netout" | "out" | "write" => 25_000.0,
                 "delay" => 0.4,
                 "load" => 0.05,
                 _ => 1.0,

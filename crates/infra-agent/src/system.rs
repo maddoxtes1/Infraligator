@@ -162,6 +162,8 @@ impl Sampler {
             "load": load,
             "cpus": std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
             "cpu_permille": self.cpu_permille(),
+            // Unraid les donne déjà avec le reste de son tableau de bord.
+            "cores": if cfg.mode == Mode::Unraid { vec![] } else { self.cores() },
             "net": self.net_rate(),
             "mem_total": kb("MemTotal"), "mem_available": kb("MemAvailable"),
             "swap_total": kb("SwapTotal"), "swap_free": kb("SwapFree"),

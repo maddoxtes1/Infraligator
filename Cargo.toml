@@ -4,7 +4,7 @@ members = ["crates/infra-proto", "crates/infra-common", "crates/infra-agent", "c
 default-members = ["crates/infra-proto", "crates/infra-common", "crates/infra-agent", "crates/infra-dash", "crates/infra-sign"]
 
 [workspace.package]
-version = "0.10.6"
+version = "0.10.7"
 edition = "2024"
 
 license = "Apache-2.0 AND LicenseRef-Commons-Clause"
@@ -12,8 +12,8 @@ publish = false
 
 # Liste fermée : voir DEPENDENCIES.md avant d'ajouter quoi que ce soit.
 [workspace.dependencies]
-infra-proto = { path = "crates/infra-proto", version = "0.10.6", default-features = false }
-infra-common = { path = "crates/infra-common", version = "0.10.6" }
+infra-proto = { path = "crates/infra-proto", version = "0.10.7", default-features = false }
+infra-common = { path = "crates/infra-common", version = "0.10.7" }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }

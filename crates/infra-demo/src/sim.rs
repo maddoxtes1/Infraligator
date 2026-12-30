@@ -162,6 +162,17 @@ impl State {
             // Des agents en retard, pour la page « Versions ».
             m["live"]["data"]["health"]["version"] = json!("0.6.1");
             m["live"]["data"]["health"]["copy_first"] = json!(true);
+            // Chaque cœur, et le détail de chaque docker.
+            let sys = &mut m["live"]["data"]["system"];
+            if let (Some(n), Some(p), "services" | "media") = (sys["cpus"].as_i64(), sys["cpu_permille"].as_i64(), m["id"].as_str().unwrap_or("")) {
+                m["live"]["data"]["system"]["cores"] = (0..n).map(|i| (p + (i * 137 % 23 - 11) * p / 14).clamp(2, 980)).collect();
+            }
+            for s in list(&mut m["live"]["data"]["stacks"]["stacks"]) {
+                for u in list(&mut s["containers"]).iter_mut().map(|c| &mut c["usage"]).filter(|u| u.is_object()) {
+                    let n = u["net"].as_i64().unwrap_or(0);
+                    (u["rx"], u["tx"], u["read"], u["write"]) = (json!(n * 8 / 10), json!(n / 5), json!(n / 3), json!(n / 7 + 4000));
+                }
+            }
             if m["id"] == "services" {
                 // Un docker lancé à la main, et une stack écrite hors des dossiers suivis.
                 let mut alone = container("portainer", "portainer/portainer-ce:2", "", Some((9000, 9000)));

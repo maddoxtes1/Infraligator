@@ -281,6 +281,13 @@ fn after(app: &App, m: &Value, d: &Map<String, Value>) {
             app.metric(format!("agent:{id}:{k}"), v);
         }
     }
+    // Unraid donne ses cœurs avec le reste de son tableau de bord.
+    let cores = [s, d.get("server").unwrap_or(&Value::Null)].into_iter().filter_map(|x| x["cores"].as_array()).find(|l| !l.is_empty());
+    for (i, c) in cores.into_iter().flatten().enumerate().take(256) {
+        if let Some(c) = c.as_f64() {
+            app.metric(format!("agent:{id}:core:{i}"), c / 10.0);
+        }
+    }
     unraid(app, id, d);
     for k in s["disks"].as_array().into_iter().flatten() {
         if let (Some(u), Some(t)) = (k["used"].as_f64(), k["size"].as_f64())
@@ -303,6 +310,11 @@ fn after(app: &App, m: &Value, d: &Map<String, Value>) {
             && t > 0.0
         {
             app.metric(format!("agent:{id}:box:{n}:mem"), m * 100.0 / t);
+        }
+        for (k, s) in [("rx", "netin"), ("tx", "netout"), ("read", "read"), ("write", "write")] {
+            if let Some(v) = u[k].as_f64() {
+                app.metric(format!("agent:{id}:box:{n}:{s}"), v);
+            }
         }
     }
     // Journal de l'agent : il ne peut que grandir. Sinon il a été touché.

@@ -812,7 +812,7 @@ impl Ctx<'_> {
         let hours = query(self.query, "hours").and_then(|v| v.parse::<i64>().ok()).unwrap_or(24).clamp(1, 24 * 366);
         let res = if hours <= 48 {
             60
-        } else if hours <= 24 * 30 {
+        } else if hours <= 24 * 30 || crate::db::detail(&series) {
             900
         } else {
             3600

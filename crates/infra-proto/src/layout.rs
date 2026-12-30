@@ -83,7 +83,7 @@ pub struct Block {
 #[serde(deny_unknown_fields)]
 pub struct Datum {
     pub id: u32,
-    /// D'où elle vient : `agent:…`, `proxmox:…`, `opnsense:…` ou `all`.
+    /// D'où elle vient : `agent:…`, `box:machine/docker`, `proxmox:…`, `opnsense:…` ou `all`.
     pub src: String,
     pub key: String,
     pub view: View,

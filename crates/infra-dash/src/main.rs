@@ -295,9 +295,12 @@ async fn probe(app: Shared, p: Value) {
     app.update(&format!("probe:{}", p["id"]), r);
 }
 
-/// 1 min pendant 48 h, 15 min pendant 30 jours, 1 h pendant 1 an.
+/// 1 min pendant 48 h, 15 min pendant 30 jours, 1 h pendant 1 an. Le détail
+/// (chaque cœur, réseau et disque de chaque docker) s'arrête à 30 jours : il y a
+/// des dizaines de courbes par machine.
 fn flush_metrics(app: &App, n: i64) -> rusqlite::Result<()> {
     let acc = std::mem::take(&mut *app.acc.lock().unwrap_or_else(|e| e.into_inner()));
+    let detail = db::DETAIL;
     app.db.tx(|t| {
         for (s, (sum, c)) in &acc {
             t.execute("INSERT OR REPLACE INTO metrics VALUES(?1,60,?2,?3)", (s, n / 60 * 60, sum / f64::from(*c)))?;
@@ -305,7 +308,7 @@ fn flush_metrics(app: &App, n: i64) -> rusqlite::Result<()> {
         if n / 60 % 15 == 0 {
             for (from, to, keep) in [(60, 900, 48 * 3600), (900, 3600, 30 * 86400)] {
                 let end = n / to * to;
-                t.execute("INSERT OR REPLACE INTO metrics SELECT series, ?2, ts/?2*?2, avg(value) FROM metrics WHERE res=?1 AND ts>=?3 AND ts<?4 GROUP BY series, ts/?2", (from, to, end - 2 * to, end))?;
+                t.execute(&format!("INSERT OR REPLACE INTO metrics SELECT series, ?2, ts/?2*?2, avg(value) FROM metrics WHERE res=?1 AND ts>=?3 AND ts<?4 AND (?2<3600 OR NOT ({detail})) GROUP BY series, ts/?2"), (from, to, end - 2 * to, end))?;
                 t.execute("DELETE FROM metrics WHERE res=?1 AND ts<?2", (from, n - keep))?;
             }
             t.execute("DELETE FROM metrics WHERE res=3600 AND ts<?1", [n - 366 * 86400])?;

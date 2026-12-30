@@ -98,7 +98,8 @@ pub async fn exists(sock: &Path, name: &str) -> bool {
 struct Count {
     /// (temps utilisé, temps de la machine)
     cpu: (u64, u64),
-    net: u64,
+    /// Octets reçus, envoyés, lus et écrits.
+    io: [u64; 4],
     at: Instant,
 }
 static LAST: Mutex<Option<HashMap<String, Count>>> = Mutex::new(None);
@@ -125,6 +126,17 @@ fn sizes(sock: &Path) -> HashMap<String, u64> {
         });
     }
     s.1.clone().unwrap_or_default()
+}
+
+/// Octets de toutes ses cartes réseau.
+fn wire(s: &Value, k: &str) -> u64 {
+    s["networks"].as_object().into_iter().flatten().filter_map(|(_, v)| v[k].as_u64()).sum()
+}
+
+/// Octets lus ou écrits sur les disques.
+fn disk(s: &Value, op: &str) -> u64 {
+    let l = s["blkio_stats"]["io_service_bytes_recursive"].as_array().into_iter().flatten();
+    l.filter(|e| e["op"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(op))).filter_map(|e| e["value"].as_u64()).sum()
 }
 
 /// Octets par seconde entre deux relevés. Compteur reparti de zéro : inconnu.
@@ -156,13 +168,15 @@ pub async fn usage(sock: &Path, list: &mut [Value]) {
         let n = |v: &Value| v.as_u64().unwrap_or(0);
         let cur = Count {
             cpu: (n(&s["cpu_stats"]["cpu_usage"]["total_usage"]), n(&s["cpu_stats"]["system_cpu_usage"])),
-            net: s["networks"].as_object().into_iter().flatten().map(|(_, v)| n(&v["rx_bytes"]) + n(&v["tx_bytes"])).sum(),
+            io: [wire(&s, "rx_bytes"), wire(&s, "tx_bytes"), disk(&s, "read"), disk(&s, "write")],
             at: Instant::now(),
         };
         let old = LAST.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|l| l.get(&id).copied());
+        let speed = |i: usize| rate(old.map(|o| (o.io[i], (cur.at - o.at).as_secs_f64())), cur.io[i]);
+        let (rx, tx) = (speed(0), speed(1));
         c["usage"] = json!({
             "cpu_permille": share(old.map(|o| o.cpu), cur.cpu),
-            "net": rate(old.map(|o| (o.net, (cur.at - o.at).as_secs_f64())), cur.net),
+            "net": rx.zip(tx).map(|(a, b)| a + b), "rx": rx, "tx": tx, "read": speed(2), "write": speed(3),
             "mem": n(&s["memory_stats"]["usage"]).saturating_sub(n(&s["memory_stats"]["stats"]["inactive_file"])),
             "mem_limit": n(&s["memory_stats"]["limit"]),
         });
@@ -178,23 +192,13 @@ pub async fn stats(sock: &Path, name: &str) -> Result<Value, BoxError> {
     let cpu = n(&s["cpu_stats"]["cpu_usage"]["total_usage"]).saturating_sub(n(&s["precpu_stats"]["cpu_usage"]["total_usage"]));
     let sys = n(&s["cpu_stats"]["system_cpu_usage"]).saturating_sub(n(&s["precpu_stats"]["system_cpu_usage"]));
     let cpus = n(&s["cpu_stats"]["online_cpus"]).max(1);
-    let sum = |k: &str| s["networks"].as_object().into_iter().flatten().map(|(_, v)| n(&v[k])).sum::<u64>();
-    let io = |op: &str| {
-        s["blkio_stats"]["io_service_bytes_recursive"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|e| e["op"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(op)))
-            .map(|e| n(&e["value"]))
-            .sum::<u64>()
-    };
     Ok(json!({
         // Pour mille d'un cœur, en entier.
         "cpu_permille": if sys == 0 { 0 } else { u64::try_from(u128::from(cpu) * u128::from(cpus) * 1000 / u128::from(sys)).unwrap_or(0) },
         "mem": n(&s["memory_stats"]["usage"]).saturating_sub(n(&s["memory_stats"]["stats"]["inactive_file"])),
         "mem_limit": n(&s["memory_stats"]["limit"]),
-        "net_rx": sum("rx_bytes"), "net_tx": sum("tx_bytes"),
-        "io_read": io("read"), "io_write": io("write"),
+        "net_rx": wire(&s, "rx_bytes"), "net_tx": wire(&s, "tx_bytes"),
+        "io_read": disk(&s, "read"), "io_write": disk(&s, "write"),
     }))
 }
 
