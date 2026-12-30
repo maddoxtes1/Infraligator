@@ -2,9 +2,10 @@
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! Changer ou ajouter un docker d'Unraid, avec les mêmes cases que sa page
 //! Docker. C'est Unraid qui le refait : il reste modifiable là-bas aussi.
-use crate::core::{App, Res, text_of};
-use crate::editor::{Step, status};
-use crate::text::{explain, t};
+use crate::core::{App, Res, Wanted, now, text_of};
+use crate::editor::{Step, Tar, keep_tar, no_sha, not_in_file, open_tar, send_tar, status, tar_target};
+use crate::js;
+use crate::text::{bytes, explain, t};
 use crate::widgets::{Text, badge, button, check, field, finish_to, free, open_modal, select, x_head};
 use infra_proto::action::valid_container;
 use infra_proto::dockerman::{Field, Form};
@@ -32,6 +33,10 @@ struct Row {
     about: StoredValue<String>,
     /// Rangée par l'auteur dans les options avancées.
     more: bool,
+    /// Écrite ici, sans modèle : on montre aussi sa clé.
+    own: bool,
+    /// L'auteur dit qu'il la faut.
+    must: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +60,12 @@ struct Ed {
     roots: RwSignal<Vec<String>>,
     step: RwSignal<Step>,
     out: Text,
+    /// Image prise dans un fichier du PC.
+    tar: RwSignal<Option<Tar>>,
+    /// Template d'Unraid d'où viennent les cases.
+    from: StoredValue<String>,
+    /// App du catalogue d'où viennent les cases.
+    app: RwSignal<Value>,
 }
 
 fn arr(v: &Value) -> impl Iterator<Item = &Value> {
@@ -122,6 +133,9 @@ impl Ed {
             roots: RwSignal::default(),
             step: RwSignal::new(Step::Edit),
             out: Text::default(),
+            tar: RwSignal::default(),
+            from: StoredValue::default(),
+            app: RwSignal::default(),
         }
     }
 
@@ -142,10 +156,13 @@ impl Ed {
             value: s("value"),
             mode: RwSignal::new(mode),
             hidden: RwSignal::new(v["hidden"] == true),
-            typed: Flag::default(),
+            // Une valeur cachée du catalogue est publique : elle se tape ici.
+            typed: RwSignal::new(v["i"].is_null()),
             usual: StoredValue::new(text_of(&v["usual"])),
             about: StoredValue::new(text_of(&v["about"])),
             more: v["more"] == true,
+            own: v["target"].is_null(),
+            must: v["must"] == true,
         }
     }
 
@@ -158,7 +175,11 @@ impl Ed {
         self.privileged.set(v["privileged"] == true);
         self.sha.set_value(text_of(&v["sha256"]));
         self.extra.set_value(v["extra"] == true);
-        self.places(v);
+        self.from.set_value(text_of(&v["from"]));
+        self.app.set(v["app"].clone());
+        if v["networks"].is_array() {
+            self.places(v);
+        }
         let l = arr(&v["fields"]).filter_map(|f| Some(self.row(KINDS.into_iter().find(|k| f["kind"] == *k)?, f))).collect();
         self.rows.set(l);
     }
@@ -172,6 +193,8 @@ impl Ed {
         let s = |x: Text| x.get_untracked().trim().to_owned();
         let fields = self.rows.with_untracked(|l| {
             l.iter()
+                // Un appareil du catalogue laissé vide ne sert à rien.
+                .filter(|r| r.i.is_some() || r.kind != "Device" || r.own || !r.value.with_untracked(|v| v.trim().is_empty()))
                 .map(|r| {
                     let secret = r.hidden.get_untracked();
                     // Un mot de passe déjà gardé ne revient jamais ici : sans
@@ -201,17 +224,34 @@ impl Ed {
                 t("Nom : deux lettres ou chiffres au moins, sans espace ni accent.", "Name: at least two letters or digits, no spaces or accents.").into()
             );
         }
-        let mut p = json!({"form": self.form()});
+        let form = self.form();
+        if let Some(r) = self.rows.with_untracked(|l| l.iter().find(|r| r.must && r.kind != "Label" && s_empty(r)).copied()) {
+            return Err(format!("{} : {}", t("À remplir", "To fill in"), r.name.get_untracked()));
+        }
+        // Ce qui donne des droits est déjà écrit au-dessus du bouton : une seule signature.
+        let danger = danger || (new && !self.warns().is_empty());
+        let mut p = json!({"form": form});
         if new {
             p["new"] = true.into();
             p["start"] = self.start.get_untracked().into();
+            let from = self.from.get_value();
+            if !from.is_empty() {
+                p["from"] = from.into();
+                p["sha256"] = self.sha.get_value().into();
+            }
         } else {
             p["sha256"] = self.sha.get_value().into();
         }
         if danger {
             p["allow_dangerous"] = true.into();
         }
-        let first = a.send(&id, "unraid.docker", &name, p).await?;
+        let first = match self.send(&id, &name, p).await {
+            Ok(j) => j,
+            Err(e) => {
+                self.step.set(Step::Edit);
+                return Err(e);
+            }
+        };
         self.out.set(String::new());
         self.step.set(Step::Work(if new { t("Installation en cours…", "Installing…") } else { t("Remplacement en cours…", "Replacing…") }));
         let r = finish_to(a, &id, first, move |j| self.out.set(text_of(&j["output"]))).await;
@@ -219,12 +259,13 @@ impl Ed {
         match r {
             Ok(j) => {
                 self.out.set(text_of(&j["output"]));
-                self.step.set(Step::Done(j["result"]["warn"].as_str().map(str::to_owned)));
-                // La suite est un changement : on relit ce qu'Unraid a gardé.
+                self.drop_tar();
+                // La suite est un changement : on relit ce qu'Unraid a gardé, avant de dire que c'est fini.
                 if let Ok(v) = a.read(&id, &format!("/v1/containers/{name}/template")).await {
                     self.new.set(false);
                     self.load(&v);
                 }
+                self.step.set(Step::Done(j["result"]["warn"].as_str().map(str::to_owned)));
             }
             Err(e) => {
                 let e = explain(&e);
@@ -235,6 +276,91 @@ impl Ed {
             }
         }
         Ok(())
+    }
+}
+
+/// Une case qu'il faut remplir, et qui est vide.
+fn s_empty(r: &Row) -> bool {
+    r.value.with_untracked(|v| v.trim().is_empty()) && r.usual.with_value(String::is_empty) && !(r.hidden.get_untracked() && r.i.is_some())
+}
+
+impl Ed {
+    fn drop_tar(self) {
+        if let Some(x) = self.tar.get_untracked() {
+            js::file_drop(&x.id);
+            self.tar.set(None);
+        }
+    }
+
+    /// L'image du PC d'abord s'il y en a une, avec la même signature que le reste.
+    async fn send(self, id: &str, name: &str, mut p: Value) -> Res<Value> {
+        let a = self.a;
+        let image = self.image.get_untracked().trim().to_owned();
+        let Some(x) = self.tar.get_untracked().filter(|x| x.names.contains(&image)) else {
+            return a.send(id, "unraid.docker", name, p).await;
+        };
+        let sha = x.sha.get_untracked();
+        if sha.is_empty() {
+            return Err(no_sha());
+        }
+        p["local"] = true.into();
+        let policy = a.fresh_policy(id).await;
+        let want = |action: &str, target: String, params: Value| Wanted { agent: id.into(), action: action.into(), target, params, policy: policy.clone() };
+        let install = || want("unraid.docker", name.to_owned(), p.clone());
+        let mut l = a.sign_all(vec![want("image.load", tar_target(&x.file), json!({"sha256": sha})), install()]).await?;
+        // Une signature ne vaut que deux minutes : un gros fichier peut les dépasser.
+        let late = now() + 100;
+        if !send_tar(a, self.step, id, &x, &l[0]).await?(&image) {
+            return Err(not_in_file(&image));
+        }
+        let env = if now() < late { l.pop() } else { a.sign_all(vec![install()]).await?.pop() }.ok_or("wrong_action")?;
+        a.post(&format!("/api/machines/{id}/action"), json!(env)).await
+    }
+
+    /// Ce que ce docker pourra faire sur Unraid, en clair. La machine le revérifie.
+    fn warns(self) -> Vec<String> {
+        let mut l = vec![];
+        if self.privileged.get() {
+            l.push(t("Mode privilégié : les mêmes pouvoirs qu'Unraid lui-même.", "Privileged mode: the same powers as Unraid itself.").to_owned());
+        }
+        if self.extra.get_value() {
+            l.push(t("Des paramètres en plus, gardés dans ce template d'Unraid.", "Extra parameters, kept in this Unraid template.").into());
+        }
+        if self.network.with(|n| n == "host") {
+            l.push(t("Réseau « host » : il voit tout le réseau d'Unraid.", "\"host\" network: it sees all of Unraid's network.").into());
+        }
+        let name = self.name.with(|n| n.trim().to_lowercase());
+        let roots = self.roots.get();
+        self.rows.with(|rows| {
+            for r in rows {
+                let v = r.value.with(|v| v.trim().trim_end_matches('/').to_owned());
+                let v = if v.is_empty() && !r.value.with(|v| v.trim().is_empty()) { "/".to_owned() } else { v };
+                if v.is_empty() {
+                    continue;
+                }
+                if r.kind == "Device" {
+                    l.push(format!("{} {v}", t("Accès à l'appareil", "Access to the device")));
+                }
+                if r.kind != "Path" {
+                    continue;
+                }
+                let own = ["/mnt/user/appdata/", "/mnt/cache/appdata/"]
+                    .iter()
+                    .any(|d| v.to_lowercase().strip_prefix(d).is_some_and(|x| x.split('/').next() == Some(&name)));
+                if own || roots.iter().any(|d| v == *d || v.starts_with(&format!("{}/", d.trim_end_matches('/')))) {
+                    continue;
+                }
+                let all = match v.as_str() {
+                    "/" | "/mnt" | "/mnt/user" | "/mnt/user0" => t(" : tout ce qu'il y a sur Unraid", ": everything on Unraid"),
+                    x if x.starts_with("/boot") => t(" : la clé USB d'Unraid et ses mots de passe", ": Unraid's flash drive and its passwords"),
+                    x if x.ends_with("docker.sock") => t(" : il commande tous les dockers, donc Unraid", ": it controls every container, hence Unraid"),
+                    _ => "",
+                };
+                let rw = if r.mode.with(|m| m.starts_with("ro")) { t("Lire", "Read") } else { t("Lire et changer", "Read and change") };
+                l.push(format!("{rw} {v}{all}"));
+            }
+        });
+        l
     }
 }
 
@@ -259,8 +385,7 @@ pub fn edit(a: App, machine: String, name: String) {
 
 /// En ajouter un.
 pub fn create(a: App, on: &str) {
-    let l = hosts(a);
-    let host = l.iter().find(|h| h.0 == on).or(l.first()).map(|h| h.0.clone()).unwrap_or_default();
+    let host = best(a, on);
     a.run(async move {
         let v = a.read(&host, "/v1/templates").await?;
         let e = free(|| Ed::blank(a, &host));
@@ -268,6 +393,171 @@ pub fn create(a: App, on: &str) {
         show(e);
         Ok(())
     });
+}
+
+/// Pour mettre un texte tapé dans une adresse.
+fn escape(s: &str) -> String {
+    s.bytes().take(60).map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Le catalogue Community Applications : chercher, choisir, puis les cases.
+pub fn apps(a: App, on: &str) {
+    let on = free(|| StoredValue::new(on.to_owned()));
+    let v = free(|| RwSignal::new(None::<Value>));
+    let err = free(Text::default);
+    let (q, cat) = free(|| (Text::default(), Text::default()));
+    let turn = free(|| StoredValue::new(0_u32));
+    let find = move || {
+        turn.update_value(|n| *n += 1);
+        let me = turn.get_value();
+        leptos::task::spawn_local(async move {
+            // Une seule demande quand on tape vite.
+            crate::widgets::sleep(if v.with_untracked(Option::is_some) { 250 } else { 0 }).await;
+            if turn.get_value() != me {
+                return;
+            }
+            let u = format!("/api/apps?q={}&cat={}", escape(&q.get_untracked()), escape(&cat.get_untracked()));
+            let r = a.get(&u).await;
+            if turn.get_value() == me {
+                match r {
+                    Ok(x) => {
+                        err.set(String::new());
+                        v.set(Some(x));
+                    }
+                    Err(e) => err.set(explain(&e)),
+                }
+            }
+        });
+    };
+    find();
+    open_modal(a, move || {
+        view! {
+            <div class="tpl-head">{x_head(t("Apps d'Unraid", "Unraid apps"), move || a.close())}</div>
+            <div class="row apps-top"><input type="search" id="appq" class="grow" placeholder=t("Chercher une app", "Search for an app") aria-label=t("Chercher une app", "Search for an app") prop:value=q on:input:target=move |x| { q.set(x.target().value()); find(); } />
+                <select aria-label=t("Catégorie", "Category") on:change:target=move |x| { cat.set(x.target().value()); find(); }><option value="">{t("Toutes les catégories", "All categories")}</option>
+                    {move || { let now = cat.get_untracked(); words(&v.with(|v| v.as_ref().map(|v| v["cats"].clone()).unwrap_or_default())).into_iter().map(|c| { let on = c == now; view! { <option value=c.clone() selected=on>{c.clone()}</option> } }).collect_view() }}</select></div>
+            <p class="muted small">{t("Le catalogue Community Applications, le même que dans Unraid. Il vient d'Internet et tout le monde peut y publier : regarde qui a fait une app avant de l'installer. Les plugins n'y sont pas.", "The Community Applications catalogue, the same as in Unraid. It comes from the Internet and anyone can publish in it: look at who made an app before installing it. Plugins are not included.")}</p>
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <p class="note bad">{t("Catalogue impossible à lire : ", "The catalogue could not be read: ")}{e}</p>{button(t("Réessayer", "Try again"), "", move || async move { find(); Ok(()) })} }) }}
+            {move || (v.with(Option::is_none) && err.with(String::is_empty)).then(|| view! { <p class="note"><i class="turn" aria-hidden="true">"↻"</i>" "{t("Lecture du catalogue…", "Reading the catalogue…")}</p> })}
+            <div class="grid shelf apps">{move || v.with(|v| v.as_ref().map(|v| arr(&v["apps"]).cloned().collect::<Vec<_>>()).unwrap_or_default()).into_iter().map(|x| {
+                let id = x["id"].to_string();
+                let name = text_of(&x["name"]);
+                let picture = crate::images::of_image(&text_of(&x["image"]));
+                view! { <div class="part-of card-of"><div class="who">{picture}<div><div class="strong">{name.clone()}</div><div class="muted small">{t("par ", "by ")}{text_of(&x["author"])}</div></div></div>
+                    <p class="small">{text_of(&x["about"])}</p>
+                    <div class="row tight">{(x["official"] == true).then(|| badge("good", t("Image officielle", "Official image")))}{(x["beta"] == true).then(|| badge("", t("Bêta", "Beta")))}{(x["privileged"] == true).then(|| badge("warning", t("Mode privilégié", "Privileged mode")))}{(x["extra"] == true).then(|| badge("", t("Demande des paramètres en plus", "Needs extra parameters")))}</div>
+                    <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {name}", t("Choisir", "Choose")) on:click=move |_| pick(a, on.get_value(), id.clone())>{t("Choisir", "Choose")}</button></div></div> }
+            }).collect_view()}</div>
+            {move || v.with(|v| v.as_ref().map(|v| { let n = arr(&v["apps"]).count(); let all = v["total"].as_u64().unwrap_or(0); if all == 0 { t("Aucune app trouvée.", "No app found.").to_owned() } else if all > n as u64 { format!("{n} {} {all}. {}", t("sur", "of"), t("Précise ta recherche pour voir les autres.", "Refine your search to see the others.")) } else { String::new() } })).map(|s| view! { <p class="muted small">{s}</p> })}
+        }
+    });
+}
+
+/// Le premier Unraid qui sait le faire, ou celui de la page.
+fn best(a: App, on: &str) -> String {
+    let l = hosts(a);
+    l.iter().find(|h| h.0 == on).or(l.first()).map(|h| h.0.clone()).unwrap_or_default()
+}
+
+fn pick(a: App, on: String, id: String) {
+    a.run(async move {
+        let host = best(a, &on);
+        let x = a.get(&format!("/api/apps/{id}")).await?;
+        let v = a.read(&host, "/v1/templates").await?;
+        let e = free(|| Ed::blank(a, &host));
+        free(|| {
+            e.places(&v);
+            e.load(&x);
+        });
+        show(e);
+        Ok(())
+    });
+}
+
+/// Les templates déjà gardés sur Unraid : dockers installés et enlevés.
+pub fn kept(a: App, on: &str) {
+    let mut hosts = hosts(a);
+    if hosts.iter().any(|h| h.0 == on) {
+        hosts.retain(|h| h.0 == on);
+    }
+    a.run(async move {
+        let many = hosts.len() > 1;
+        let mut l = vec![];
+        for (id, name) in hosts {
+            let v = a.read(&id, "/v1/templates").await?;
+            l.extend(arr(&v["saved"]).map(|x| (id.clone(), name.clone(), x.clone())));
+        }
+        l.sort_by_key(|x| (x.2["used"] == true, text_of(&x.2["name"]).to_lowercase()));
+        let l = free(|| StoredValue::new(l));
+        let q = free(Text::default);
+        open_modal(a, move || {
+            view! {
+                <div class="tpl-head">{x_head(t("Templates gardés sur Unraid", "Templates kept on Unraid"), move || a.close())}</div>
+                <p class="muted">{t("Unraid garde les cases de tes dockers, même enlevés. Ses mots de passe restent sur Unraid.", "Unraid keeps the boxes of your containers, even removed ones. Their passwords stay on Unraid.")}</p>
+                <input type="search" placeholder=t("Chercher", "Search") aria-label=t("Chercher", "Search") prop:value=q on:input:target=move |x| q.set(x.target().value()) />
+                <div class="grid shelf apps">{move || { let f = q.with(|q| q.trim().to_lowercase()); l.get_value().into_iter().filter(|x| format!("{} {}", text_of(&x.2["name"]), text_of(&x.2["image"])).to_lowercase().contains(&f)).map(|(host, at, x)| {
+                    let (id, name, image) = (text_of(&x["id"]), text_of(&x["name"]), text_of(&x["image"]));
+                    let (used, old) = (x["used"] == true, x["old"] == true);
+                    let picture = crate::images::of_image(&image);
+                    view! { <div class="part-of card-of"><div class="who">{picture}<div class="strong">{name.clone()}</div></div>
+                        <p class="muted small mono">{image}</p>{many.then(|| view! { <p class="small">{at}</p> })}
+                        {used.then(|| badge("good", t("Déjà installé", "Already installed")))}
+                        {old.then(|| view! { <p class="small muted">{t("Trop ancien : ouvre-le une fois dans Unraid.", "Too old: open it once in Unraid.")}</p> })}
+                        {(!old).then(|| view! { <div class="row foot"><button type="button" class:primary=!used aria-label=format!("{} {name}", t("Choisir", "Choose")) on:click=move |_| {
+                            let (host, id) = (host.clone(), id.clone());
+                            a.run(async move {
+                                let v = a.read(&host, &format!("/v1/templates/{id}")).await?;
+                                let e = free(|| Ed::blank(a, &host));
+                                free(|| e.load(&v));
+                                // Un deuxième du même docker : il lui faut son propre nom.
+                                if used { e.name.set(String::new()); }
+                                show(e);
+                                Ok(())
+                            });
+                        }>{if used { t("En faire un autre", "Make another one") } else { t("Choisir", "Choose") }}</button></div> })}</div> }
+                }).collect_view() }}</div>
+                {l.with_value(Vec::is_empty).then(|| view! { <p class="muted">{t("Aucun template sur cet Unraid.", "No template on this Unraid.")}</p> })}
+            }
+        });
+        Ok(())
+    });
+}
+
+/// Ce que dit le catalogue de cette app.
+fn about(e: Ed) -> impl IntoView {
+    move || {
+        let x = e.app.get();
+        x.is_object().then(|| {
+            let s = |k: &str| text_of(&x[k]);
+            let (about, note, asks) = (s("about"), s("note"), s("asks"));
+            let link = |k: &str, n: &'static str| { let u = s(k); (!u.is_empty()).then(|| view! { <a href=u target="_blank" rel="noopener noreferrer">{n}" ↗"</a> }) };
+            view! { <section class="part-of"><p class="small">{t("Par ", "By ")}<b>{s("author")}</b>". "{about}</p>
+                {(!note.is_empty()).then(|| view! { <p class="small"><b>{t("À savoir : ", "Good to know: ")}</b>{note}</p> })}
+                <div class="row">{link("project", t("Son projet", "Its project"))}{link("support", t("Aide", "Support"))}</div>
+                {(!asks.is_empty()).then(|| view! { <div class="note"><b>{t("Cette app demande des paramètres en plus, qui ne sont jamais appliqués d'ici :", "This app needs extra parameters, which are never applied from here:")}</b><pre class="why">{asks}</pre>
+                    <p class="small">{t("Sans eux, elle peut mal marcher. Après l'installation, ajoute-les toi-même dans Unraid : clique sur le docker, « Edit », « Advanced View », « Extra Parameters ».", "Without them, it may not work well. After installing, add them yourself in Unraid: click the container, \"Edit\", \"Advanced View\", \"Extra Parameters\".")}</p></div> })}
+            </section> }
+        })
+    }
+}
+
+/// L'image prise dans un fichier du PC, à la place d'Internet.
+fn tar_box(e: Ed) -> impl IntoView {
+    move || {
+        let x = e.tar.get()?;
+        let (id, sha) = (x.id.clone(), x.sha);
+        let right = {
+            let n = x.names.clone();
+            Memo::new(move |_| e.image.with(|i| n.iter().any(|n| n == i.trim())))
+        };
+        Some(view! { <section class="part-of tarfile"><div class="row between"><b>{x.file}" "<span class="muted small">{bytes(x.size)}</span></b>
+        <button type="button" class="link" on:click=move |_| { js::file_drop(&id); e.tar.set(None); e.image.set(String::new()); }>{t("Enlever ce fichier", "Remove this file")}</button></div>
+        {(x.names.len() > 1).then(|| view! { <p class="small">{t("Ce fichier contient plusieurs images. Laquelle ?", "This file holds several images. Which one?")}</p><div class="row">{x.names.iter().map(|n| { let (n1, n2, n3) = (n.clone(), n.clone(), n.clone()); view! { <button type="button" class="chip" aria-pressed=move || e.image.with(|i| *i == n1).to_string() on:click=move |_| e.image.set(n2.clone())>{n3}</button> } }).collect_view()}</div> })}
+        {move || (!right.get()).then(|| view! { <p class="note bad">{t("Le nom de l'image a changé : ce fichier ne sera pas utilisé.", "The image name has changed: this file will not be used.")}</p> })}
+        <p class="small muted">{t("Envoyée seulement à Unraid, sans Internet, quand tu signes. Pour la mettre à jour, importe un nouveau fichier. Empreinte SHA-256 :", "Sent only to Unraid, without the Internet, when you sign. To update it, import a new file. SHA-256 fingerprint:")}</p>
+        <div class="value mono">{move || sha.with(|s| if s.is_empty() { t("calcul en cours…", "computing…").to_owned() } else { s.clone() })}</div>
+        <p class="small">{t("Une image peut contenir n'importe quel programme : choisis seulement un fichier que tu connais.", "An image can hold any program: only choose a file you know.")}</p></section> })
+    }
 }
 
 /// Une case toute simple, avec son explication.
@@ -278,7 +568,8 @@ fn cell(label: &'static str, v: Text, hint: impl Into<String>) -> impl IntoView 
 
 fn line(e: Ed, r: Row) -> impl IntoView {
     let usual = r.usual.get_value();
-    let own = r.i.is_none();
+    let own = r.own;
+    let must = r.must.then(|| t("à remplir", "to fill in"));
     let pick = move |l: &[(&str, &str)]| {
         let mut l: Vec<(String, String)> = l.iter().map(|(k, n)| ((*k).to_owned(), (*n).to_owned())).collect();
         let now = r.mode.get_untracked();
@@ -299,7 +590,7 @@ fn line(e: Ed, r: Row) -> impl IntoView {
                 {select(t("Type", "Type"), r.mode, pick(&[("tcp", "TCP"), ("udp", "UDP")]))}
             }.into_any(),
             "Path" => view! {
-                {cell(t("Dossier sur Unraid", "Folder on Unraid"), r.value, if own { "/mnt/user/appdata/mon-app".to_owned() } else { usual })}
+                {cell(t("Dossier sur Unraid", "Folder on Unraid"), r.value, if own { "/mnt/user/appdata/mon-app".to_owned() } else if usual.is_empty() { must.unwrap_or("").to_owned() } else { usual })}
                 {cell(t("Dossier dans le docker", "Folder in the container"), r.target, "/config")}
                 {select(t("Accès", "Access"), r.mode, pick(&[("rw", t("Lire et écrire", "Read and write")), ("ro", t("Lire", "Read only"))]))}
             }.into_any(),
@@ -310,7 +601,7 @@ fn line(e: Ed, r: Row) -> impl IntoView {
                     <div class="field"><span>{t("Valeur", "Value")}</span><div class="row tight">{badge("", t("Cachée, gardée sur Unraid", "Hidden, kept on Unraid"))}
                         <button type="button" class="link small" on:click=move |_| { r.value.set(String::new()); r.typed.set(true); }>{t("Changer", "Change")}</button></div></div>
                 }.into_any() } else {
-                    let (hide, usual) = (r.hidden.get(), r.usual.get_value());
+                    let (hide, usual) = (r.hidden.get(), Some(r.usual.get_value()).filter(|u| !u.is_empty()).unwrap_or_else(|| must.unwrap_or("").to_owned()));
                     view! { <label class="field"><span>{t("Valeur", "Value")}</span><input type=if hide { "password" } else { "text" } prop:value=r.value placeholder=usual autocomplete=if hide { "new-password" } else { "off" } spellcheck="false" on:input:target=move |x| r.value.set(x.target().value()) /></label> }.into_any()
                 }}
                 {(own && r.kind == "Variable").then(|| check(t("Cacher", "Hide"), r.hidden))}
@@ -343,9 +634,23 @@ fn show(e: Ed) {
             <div class="tpl-head">{x_head(move || if e.new.get() { format!("{}{where_to}", t("Nouveau docker sur ", "New container on ")) } else { format!("{}{}", t("Config de ", "Settings of "), e.name.get_untracked()) }, move || a.close())}</div>
             <div class="tpl ed uform">
                 <div class="side-by">
+                    {about(e)}
                     {(e.new.get_untracked() && !one).then(|| select("Unraid", e.host, l))}
                     <label class="field"><span>{t("Nom", "Name")}</span><input id="uname" prop:value=e.name placeholder="mon-app" autocomplete="off" spellcheck="false" disabled=move || !e.new.get() on:input:target=move |x| e.name.set(x.target().value()) /></label>
-                    {cell(t("Image Docker", "Docker image"), e.image, "linuxserver/heimdall:latest")}
+                    <div class="with-file">{cell(t("Image Docker", "Docker image"), e.image, "linuxserver/heimdall:latest")}
+                        <label class="btn pickfile">{t("Fichier .tar", ".tar file")}<input type="file" id="utar" accept=".tar,.tar.gz,.tgz" title=t("Prendre l'image dans un fichier de ton PC, au lieu d'Internet", "Take the image from a file on your PC, instead of the Internet") on:change:target=move |x| {
+                            let kept = keep_tar(a, "utar");
+                            x.target().set_value("");
+                            if let Some(k) = kept { a.run(async move {
+                                let k = open_tar(a, k).await?;
+                                e.drop_tar();
+                                // Une nouvelle version du même docker garde son nom d'image.
+                                if !k.names.contains(&e.image.get_untracked()) { e.image.set(k.names[0].clone()); }
+                                e.tar.set(Some(k));
+                                Ok(())
+                            }); }
+                        } /></label></div>
+                    {tar_box(e)}
                     {move || { let mut l = e.nets.get(); let now = e.network.get_untracked(); if !now.is_empty() && !l.contains(&now) { l.insert(0, now); } select(t("Réseau", "Network"), e.network, l.into_iter().filter(|n| n != "none").map(|n| (n.clone(), n)).collect()) }}
                     {field(t("Adresse de son site", "Its web page"), e.webui, "text", "http://[IP]:[PORT:8080]/")}
                     <p class="muted small">{t("[IP] et [PORT:8080] sont remplacés par Unraid.", "[IP] and [PORT:8080] are filled in by Unraid.")}</p>
@@ -359,7 +664,7 @@ fn show(e: Ed) {
                     <p class="muted small">{t("Sans signature critique, un docker n'a accès qu'à son dossier dans appdata", "Without a critical signature, a container can only reach its own appdata folder")}{move || { let r = e.roots.get(); (!r.is_empty()).then(|| format!("{}{}", t(", et à ", ", and "), r.join(", "))) }}"."</p>
                 </div>
             </div>
-            <div class="tpl-foot">{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button>
+            <div class="tpl-foot">{move || { let l = if e.new.get() { e.warns() } else { vec![] }; (!l.is_empty()).then(|| view! { <div class="note bad" id="warns"><b>{t("Ce docker aura des droits en plus sur Unraid. Une signature critique sera demandée :", "This container will have extra rights on Unraid. A critical signature will be required:")}</b><ul class="says">{l.into_iter().map(|w| view! { <li>{w}</li> }).collect_view()}</ul></div> }) }}{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button>
                 {move || (!matches!(e.step.get(), Step::Work(_))).then(|| button(if e.new.get() { t("Installer", "Install") } else { t("Appliquer et redémarrer", "Apply and restart") }, "primary", move || e.apply(false)))}</div></div>
         }
     });

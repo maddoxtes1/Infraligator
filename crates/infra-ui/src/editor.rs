@@ -22,13 +22,82 @@ type Flag = RwSignal<bool>;
 /// Image choisie dans un fichier du PC. Un docker s'en sert quand son image
 /// porte un des noms du fichier ; elle part avec l'installation.
 #[derive(Clone)]
-struct Tar {
-    id: String,
-    file: String,
-    size: f64,
+pub struct Tar {
+    pub id: String,
+    pub file: String,
+    pub size: f64,
     /// Empreinte, vide pendant son calcul.
-    sha: Text,
-    names: Vec<String>,
+    pub sha: Text,
+    pub names: Vec<String>,
+}
+
+/// Garde le fichier choisi, tout de suite : la case se vide juste après.
+pub fn keep_tar(a: App, from: &str) -> Option<Tar> {
+    let (file, size) = (js::file_name(from), js::file_size(from));
+    if file.is_empty() {
+        return None;
+    }
+    if !TARS.iter().any(|x| file.to_lowercase().ends_with(x)) {
+        a.say(t("Choisis une image Docker (.tar), faite avec « docker save ».", "Choose a Docker image (.tar), made with \"docker save\"."));
+        return None;
+    }
+    if size > MAX_FILE {
+        a.say(t("Ce fichier dépasse 2 Go.", "This file is over 2 GB."));
+        return None;
+    }
+    let id = format!("tar-{}", number());
+    js::file_keep(from, &id);
+    Some(Tar { id, file, size, sha: free(|| text("")), names: vec![] })
+}
+
+/// Lit les noms des images dans le fichier, et commence le calcul de son empreinte.
+pub async fn open_tar(a: App, mut x: Tar) -> Res<Tar> {
+    let r = js::text(js::tar_names(&x.id).await).and_then(|x| serde_json::from_str::<Vec<String>>(&x).map_err(|_| "bad_tar".to_owned()));
+    x.names = match r {
+        Ok(l) if !l.is_empty() => l,
+        r => {
+            js::file_drop(&x.id);
+            return Err(r.err().unwrap_or_else(|| {
+                t(
+                    "Cette image n'a pas de nom. Refais le fichier avec « docker save NOM:VERSION ».",
+                    "This image has no name. Make the file again with \"docker save NAME:VERSION\".",
+                )
+                .into()
+            }));
+        }
+    };
+    let (id, sha) = (x.id.clone(), x.sha);
+    spawn_local(async move {
+        match js::text(js::file_sha(&id).await) {
+            Ok(s) => sha.set(s),
+            Err(x) => a.failed(&x),
+        }
+    });
+    Ok(x)
+}
+
+/// Un nom de fichier que l'action accepte.
+pub fn tar_target(f: &str) -> String {
+    let n: String = f.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(60).collect();
+    Some(n.trim_start_matches(['.', '-', '_']).to_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "image.tar".into())
+}
+
+/// Envoie un fichier déjà signé. Vrai si la machine y a trouvé cette image ; un agent
+/// qui ne le dit pas n'empêche rien, il refusera lui-même ensuite.
+pub async fn send_tar(a: App, step: RwSignal<Step>, id: &str, x: &Tar, env: &infra_proto::envelope::Envelope) -> Res<impl Fn(&str) -> bool + use<>> {
+    step.set(Step::Work(t("Envoi de l'image à la machine…", "Sending the image to the machine…")));
+    let first = send_blob(a, id, &x.id, env).await?;
+    step.set(Step::Work(t("Image reçue. Docker la lit…", "Image received. Docker is reading it…")));
+    let l = finish(a, id, first).await?["result"]["images"].clone();
+    Ok(move |n: &str| !l.is_array() || arr(&l).any(|x| *x == *n))
+}
+
+pub fn no_sha() -> String {
+    t("L'empreinte d'un fichier se calcule encore : attends un instant.", "A file's fingerprint is still being computed: wait a moment.").into()
+}
+
+pub fn not_in_file(n: &str) -> String {
+    format!("{} {n}", t("La machine n'a pas trouvé cette image dans le fichier :", "The machine did not find this image in the file:"))
 }
 
 /// Une ligne du formulaire. `raw` : écrite d'une façon que les cases ne montrent pas.
@@ -827,47 +896,17 @@ fn picked(e: Ed) {
 /// L'image de ce docker vient d'un fichier : son nom va dans la case et le YAML.
 fn image_file(e: Ed, c: Cells, from: &'static str) {
     let a = e.a;
-    let (n, z) = (js::file_name(from), js::file_size(from));
-    if n.is_empty() {
-        return;
-    }
-    if !TARS.iter().any(|x| n.to_lowercase().ends_with(x)) {
-        return a.say(t("Choisis une image Docker (.tar), faite avec « docker save ».", "Choose a Docker image (.tar), made with \"docker save\"."));
-    }
-    if z > MAX_FILE {
-        return a.say(t("Ce fichier dépasse 2 Go.", "This file is over 2 GB."));
-    }
-    let id = format!("tar-{}", number());
-    js::file_keep(from, &id);
+    let Some(x) = keep_tar(a, from) else { return };
     a.run(async move {
-        let r = js::text(js::tar_names(&id).await).and_then(|x| serde_json::from_str::<Vec<String>>(&x).map_err(|_| "bad_tar".to_owned()));
-        let names = match r {
-            Ok(l) if !l.is_empty() => l,
-            r => {
-                js::file_drop(&id);
-                return Err(r.err().unwrap_or_else(|| {
-                    t(
-                        "Cette image n'a pas de nom. Refais le fichier avec « docker save NOM:VERSION ».",
-                        "This image has no name. Make the file again with \"docker save NAME:VERSION\".",
-                    )
-                    .into()
-                }));
-            }
-        };
-        let sha = free(|| text(""));
+        let x = open_tar(a, x).await?;
+        let first = x.names[0].clone();
         // Le nouveau fichier remplace celui qui portait déjà ces noms.
         e.tars.update(|l| {
-            l.retain(|x| !x.names.iter().any(|n| names.contains(n)));
-            l.push(Tar { id: id.clone(), file: n, size: z, sha, names: names.clone() });
+            l.retain(|o| !o.names.iter().any(|n| x.names.contains(n)));
+            l.push(x);
         });
-        c.image.set(names[0].clone());
+        c.image.set(first);
         e.image_changed(c);
-        spawn_local(async move {
-            match js::text(js::file_sha(&id).await) {
-                Ok(s) => sha.set(s),
-                Err(x) => a.failed(&x),
-            }
-        });
         Ok(())
     });
 }
@@ -896,15 +935,9 @@ fn files(e: Ed) -> Res<Vec<(Tar, String)>> {
     let used: Vec<String> = e.cells.with_untracked(|l| l.iter().map(|c| c.image.with_untracked(|i| i.trim().to_owned())).collect());
     let list: Vec<Tar> = e.tars.with_untracked(|l| l.iter().filter(|x| x.names.iter().any(|n| used.contains(n))).cloned().collect());
     if list.iter().any(|x| x.sha.with_untracked(String::is_empty)) {
-        return Err(
-            t("L'empreinte d'un fichier se calcule encore : attends un instant.", "A file's fingerprint is still being computed: wait a moment.").into()
-        );
+        return Err(no_sha());
     }
-    let clean = |f: &str| {
-        let n: String = f.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(60).collect();
-        Some(n.trim_start_matches(['.', '-', '_']).to_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "image.tar".into())
-    };
-    Ok(list.into_iter().map(|x| (x.clone(), clean(&x.file))).collect())
+    Ok(list.into_iter().map(|x| (x.clone(), tar_target(&x.file))).collect())
 }
 
 /// Envoie les images, puis l'installation : une seule signature pour le tout.
@@ -921,16 +954,12 @@ async fn send_all(e: Ed, id: &str, name: &str, p: Value) -> Res<Value> {
     // Une signature ne vaut que deux minutes : un gros fichier peut les dépasser.
     let late = now() + 100;
     for (x, env) in list.iter().zip(&signed) {
-        e.step.set(Step::Work(t("Envoi de l'image à la machine…", "Sending the image to the machine…")));
         let env = if now() < late { env.clone() } else { a.sign_all(vec![load(x)]).await?.remove(0) };
-        let first = send_blob(a, id, &x.0.id, &env).await?;
-        e.step.set(Step::Work(t("Image reçue. Docker la lit…", "Image received. Docker is reading it…")));
-        let j = finish(a, id, first).await?;
-        let got: Vec<String> = arr(&j["result"]["images"]).map(text_of).collect();
+        let got = send_tar(a, e.step, id, &x.0, &env).await?;
         // La machine a le dernier mot sur ce que contenait le fichier.
         let used = |n: &str| e.cells.with_untracked(|l| l.iter().any(|c| c.image.with_untracked(|i| i.trim() == n)));
-        if let Some(n) = x.0.names.iter().find(|n| j["result"]["images"].is_array() && !got.contains(n) && used(n)) {
-            return Err(format!("{} {n}", t("La machine n'a pas trouvé cette image dans le fichier :", "The machine did not find this image in the file:")));
+        if let Some(n) = x.0.names.iter().find(|n| !got(n) && used(n)) {
+            return Err(not_in_file(n));
         }
     }
     let env = if now() < late { signed.into_iter().last() } else { a.sign_all(vec![want("template.deploy", name, p)]).await?.pop() }.ok_or("wrong_action")?;

@@ -251,6 +251,7 @@ impl Agent {
                 erase::report(&cfg, what).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v))
             }
             ["templates"] => crate::tower::view(&cfg, None).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v)),
+            ["templates", id] => crate::tower::saved(&cfg, id).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v)),
             ["containers", name, "template"] if valid_container(name) => {
                 crate::tower::view(&cfg, Some(name)).await.map_or_else(|e| err(StatusCode::NOT_FOUND, &e.to_string()), |v| ok(&v))
             }

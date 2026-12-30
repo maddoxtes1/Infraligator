@@ -7,6 +7,7 @@ mod agents;
 mod alerts;
 mod api;
 mod app;
+mod apps;
 mod auth;
 mod backup;
 mod db;

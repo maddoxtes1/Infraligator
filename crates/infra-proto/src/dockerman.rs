@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 const MAX: usize = 256 * 1024;
 const FIELDS: usize = 200;
 pub const KINDS: [&str; 5] = ["Port", "Path", "Variable", "Label", "Device"];
-const PATH_MODES: [&str; 6] = ["rw", "rw,slave", "rw,shared", "ro", "ro,slave", "ro,shared"];
+pub const PATH_MODES: [&str; 6] = ["rw", "rw,slave", "rw,shared", "ro", "ro,slave", "ro,shared"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Node {
@@ -289,7 +289,7 @@ impl Node {
         })
     }
 
-    fn extra(&self) -> bool {
+    pub fn extra(&self) -> bool {
         ["ExtraParams", "PostArgs"].iter().any(|k| !self.get(k).trim().is_empty())
     }
 
@@ -354,21 +354,21 @@ fn label(s: &str, max: usize) -> bool {
     calm(s, max) && !s.contains(['<', '>', '&', '"', '\'', '\\', '`'])
 }
 
-fn image_ok(s: &str) -> bool {
+pub fn image_ok(s: &str) -> bool {
     (1..=255).contains(&s.len())
         && s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && !s.contains("..")
         && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
 }
 
-fn url_ok(s: &str) -> bool {
+pub fn url_ok(s: &str) -> bool {
     s.is_empty()
         || (s.len() <= 500
             && (s.starts_with("http://") || s.starts_with("https://"))
             && s.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$*+,;=%".contains(c)))
 }
 
-fn network_ok(s: &str) -> bool {
+pub fn network_ok(s: &str) -> bool {
     (1..=63).contains(&s.len())
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c))

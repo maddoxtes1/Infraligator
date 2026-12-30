@@ -376,12 +376,29 @@ impl State {
                     json!({"logs": (0..12).map(|i| format!("[{}] {name} : {}\n", t - (12 - i) * 37, ["requête GET /health 200", "tâche terminée en 41 ms", "nouvelle connexion", "cache rafraîchi"][usize::try_from(i % 4).unwrap_or(0)])).collect::<String>()}),
                 )
             }
-            ["machines", id, "v1", at @ ..] if matches!(at, ["templates"] | ["containers", _, "template"]) => {
+            ["machines", id, "v1", at @ ..] if matches!(at, ["templates", ..] | ["containers", _, "template"]) => {
                 let mut v = json!({});
                 if let ["containers", name, _] = at {
                     let text = self.files.get(&format!("{id}/{name}.xml")).map_or(TEMPLATE, String::as_str);
                     v = dockerman::parse(text).ok_or("modèle illisible")?.view();
                     v["sha256"] = json!(hex(&sha256(text.as_bytes())));
+                }
+                let old = TEMPLATE.replace("<Name>SearXNG</Name>", "<Name>Ancien-jeu</Name>").replace("searxng/searxng", "example/ancien-jeu:2");
+                match at {
+                    ["templates"] => {
+                        v["saved"] = json!([
+                            {"id": "a1", "name": "Ancien-jeu", "image": "example/ancien-jeu:2", "used": false, "old": false},
+                            {"id": "b2", "name": "SearXNG", "image": "searxng/searxng", "used": true, "old": false},
+                            {"id": "c3", "name": "Vieux", "image": "example/vieux", "used": false, "old": true},
+                        ]);
+                    }
+                    ["templates", id] => {
+                        let text = if *id == "a1" { old.as_str() } else { TEMPLATE };
+                        v = dockerman::parse(text).ok_or("modèle illisible")?.view();
+                        v["sha256"] = json!(hex(&sha256(text.as_bytes())));
+                        v["from"] = json!(id);
+                    }
+                    _ => {}
                 }
                 v["networks"] = json!(["bridge", "host", "none", "br0", "proxy"]);
                 v["roots"] = json!([]);
@@ -581,7 +598,7 @@ impl State {
                 if new == other.iter().any(|c| c["name"] == t.as_str()) {
                     return Err(if new { "ce nom est déjà pris" } else { "conteneur inconnu" }.into());
                 }
-                let old = if new { None } else { dockerman::parse(&was) };
+                let old = if new && !a.params["from"].is_string() { None } else { dockerman::parse(&was) };
                 let (node, risks) = dockerman::build(old.as_ref(), &t, &form)?;
                 let bad = risks
                     .iter()

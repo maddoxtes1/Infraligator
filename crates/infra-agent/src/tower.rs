@@ -32,8 +32,8 @@ pub fn able(cfg: &Config) -> bool {
     cfg.mode == Mode::Unraid && rebuild(cfg).is_file()
 }
 
-/// Le modèle d'un docker, cherché comme Unraid : par le nom écrit dedans.
-fn find(cfg: &Config, name: &str) -> Result<(PathBuf, String, Node), BoxError> {
+/// Tous les modèles gardés sur la clé USB : dockers installés et enlevés.
+fn all(cfg: &Config) -> std::io::Result<Vec<(PathBuf, String, Node)>> {
     let mut l: Vec<PathBuf> = std::fs::read_dir(dir(cfg))?
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -42,17 +42,47 @@ fn find(cfg: &Config, name: &str) -> Result<(PathBuf, String, Node), BoxError> {
         .take(2000)
         .collect();
     l.sort();
-    let mut hits = l.into_iter().filter_map(|p| {
+    let read = |p: PathBuf| {
         let small = std::fs::metadata(&p).is_ok_and(|m| m.len() <= 256 * 1024);
         let t = std::fs::read_to_string(&p).ok().filter(|_| small)?;
-        let n = parse(&t).filter(|n| n.title() == name)?;
+        let n = parse(&t)?;
         Some((p, t, n))
-    });
+    };
+    Ok(l.into_iter().filter_map(read).collect())
+}
+
+/// Le modèle d'un docker, cherché comme Unraid : par le nom écrit dedans.
+fn find(cfg: &Config, name: &str) -> Result<(PathBuf, String, Node), BoxError> {
+    let mut hits = all(cfg)?.into_iter().filter(|x| x.2.title() == name);
     let one = hits.next().ok_or("modèle de ce docker introuvable ou illisible sur la clé USB d'Unraid")?;
     if hits.next().is_some() {
         return Err("deux modèles portent ce nom : supprime celui qui est en trop dans Unraid".into());
     }
     Ok(one)
+}
+
+/// Désigne un fichier sans jamais recevoir de chemin du dashboard.
+fn mark(p: &Path) -> String {
+    hex(&sha256(p.file_name().unwrap_or_default().as_encoded_bytes()))[..24].to_owned()
+}
+
+fn by_mark(cfg: &Config, id: &str) -> Result<(PathBuf, String, Node), BoxError> {
+    all(cfg)?.into_iter().find(|x| mark(&x.0) == id).ok_or_else(|| "ce template n'est plus sur Unraid".into())
+}
+
+/// Les cases d'un template gardé, sans ses mots de passe.
+pub async fn saved(cfg: &Config, id: &str) -> Result<Value, BoxError> {
+    if !able(cfg) {
+        return Err("cette machine ne sait pas le faire".into());
+    }
+    let (_, text, n) = by_mark(cfg, id)?;
+    let mut v = n.view();
+    v["sha256"] = print(&text).into();
+    v["from"] = id.into();
+    v["old"] = (!n.recent()).into();
+    v["networks"] = networks(cfg).await.into();
+    v["roots"] = json!(cfg.tunable.bind_roots);
+    Ok(v)
 }
 
 fn print(text: &str) -> String {
@@ -77,6 +107,13 @@ pub async fn view(cfg: &Config, name: Option<&str>) -> Result<Value, BoxError> {
         v = n.view();
         v["sha256"] = print(&text).into();
         v["old"] = (!n.recent()).into();
+    } else {
+        let have = docker::containers(&cfg.docker_socket).await.unwrap_or_default();
+        let one = |(p, _, n): &(PathBuf, String, Node)| {
+            let t = n.title();
+            json!({"id": mark(p), "name": t, "image": n.image(), "used": have.iter().any(|c| c["name"] == t.as_str()), "old": !n.recent()})
+        };
+        v["saved"] = all(cfg).unwrap_or_default().iter().filter(|x| !x.2.title().is_empty()).map(one).collect();
     }
     v["networks"] = networks(cfg).await.into();
     v["roots"] = json!(cfg.tunable.bind_roots);
@@ -150,7 +187,9 @@ async fn refused(cfg: &Config, name: &str) -> String {
     format!("{name} ne démarre pas :\n{why}{log}")
 }
 
-/// `{form, sha256}` : change un docker. `{form, new: true, start}` : en ajoute un.
+/// `{form, sha256}` : change un docker. `{form, new: true, start}` : en ajoute un ;
+/// avec `from` et `sha256`, à partir d'un template gardé. `local` : l'image vient
+/// d'être chargée d'un fichier, elle n'est pas à télécharger.
 pub async fn apply(cfg: &Config, name: &str, p: &Value) -> Result<(Value, String), BoxError> {
     if !able(cfg) {
         return Err("action réservée à Unraid".into());
@@ -174,7 +213,11 @@ pub async fn apply(cfg: &Config, name: &str, p: &Value) -> Result<(Value, String
 
 async fn check(cfg: &Config, name: &str, p: &Value, form: &Form, old: Option<&Node>) -> Result<Node, BoxError> {
     let (n, risks) = build(old, name, form)?;
-    let bad = dangers(cfg, name, risks);
+    let mut bad = dangers(cfg, name, risks);
+    // Un docker de plus avec ces paramètres : il faut le savoir en signant.
+    if p["new"] == true && n.extra() {
+        bad.push("les paramètres en plus gardés dans ce template".into());
+    }
     if !bad.is_empty() && p["allow_dangerous"] != true {
         return Err(format!("refusé sans signature critique : {}", bad.join(" ; ")).into());
     }
@@ -190,6 +233,21 @@ async fn pull(image: &str) -> Result<String, BoxError> {
     if o.ok { Ok(o.text()) } else { Err(format!("image impossible à télécharger, rien n'a été changé.\n{}", o.text()).into()) }
 }
 
+async fn image_id(image: &str) -> String {
+    exec::run("docker", &["image", "inspect", "-f", "{{.Id}}", "--", image], 20).await.stdout.trim().to_owned()
+}
+
+/// L'image demandée : déjà là si elle vient d'un fichier, sinon téléchargée.
+async fn fetch(image: &str, p: &Value) -> Result<String, BoxError> {
+    if p["local"] != true {
+        return pull(image).await;
+    }
+    if image_id(image).await.is_empty() {
+        return Err("cette image n'était pas dans le fichier : rien n'a été changé".into());
+    }
+    Ok(String::new())
+}
+
 async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Value, String), BoxError> {
     let was = state(cfg, name).await.ok_or("conteneur inconnu")?;
     if was["unraid"] != true {
@@ -203,11 +261,13 @@ async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
         return Err("modèle trop ancien : ouvre ce docker dans Unraid et clique une fois sur Apply".into());
     }
     let new = check(cfg, name, p, form, Some(&old)).await?;
-    if new == old {
+    // Un fichier peut porter le même nom d'image, avec un autre contenu.
+    let other = p["local"] == true && image_id(&new.image()).await != was["image_id"].as_str().unwrap_or("");
+    if new == old && !other {
         return Err("rien à changer".into());
     }
     // L'image d'abord : une image introuvable ne doit rien arrêter.
-    let mut out = if new.image() == old.image() { String::new() } else { pull(&new.image()).await? };
+    let mut out = if new.image() == old.image() && !other { String::new() } else { fetch(&new.image(), p).await? };
     let run = was["state"] == "running";
     write_atomic(&file.with_extension(KEEP), text.as_bytes(), 0o600)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;
@@ -217,6 +277,9 @@ async fn change(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     };
     // Retour à ce qui marchait.
     write_atomic(&file, text.as_bytes(), 0o600)?;
+    if other && let Some(id) = was["image_id"].as_str().filter(|i| i.starts_with("sha256:")) {
+        exec::run("docker", &["tag", id, &old.image()], 30).await;
+    }
     let now = state(cfg, name).await;
     let back = now.as_ref().is_some_and(|c| c["id"] == was["id"] && c["state"] == was["state"]) || remake(cfg, name, now.as_ref(), run).await.is_ok();
     let end = if back {
@@ -231,21 +294,47 @@ async fn create(cfg: &Config, name: &str, p: &Value, form: &Form) -> Result<(Val
     if docker::exists(&cfg.docker_socket, name).await || stacks::find(cfg, name).is_some() {
         return Err("ce nom est déjà pris".into());
     }
+    let base = match p["from"].as_str() {
+        Some(id) => {
+            let x = by_mark(cfg, id)?;
+            if p["sha256"].as_str() != Some(&print(&x.1)) {
+                return Err("ce template a été changé entre-temps : rouvre-le".into());
+            }
+            if !x.2.recent() {
+                return Err("template trop ancien : ouvre-le une fois dans Unraid".into());
+            }
+            Some(x)
+        }
+        None => None,
+    };
     let d = dir(cfg);
     let file = d.join(format!("my-{name}.xml"));
     // La clé USB ne distingue pas les majuscules.
     let lower = format!("my-{name}.xml").to_ascii_lowercase();
-    let taken = std::fs::read_dir(&d).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase() == lower);
-    if taken || find(cfg, name).is_ok() {
+    // Reprendre un docker enlevé : son propre template n'est pas un obstacle.
+    let own = base.as_ref().filter(|b| b.2.title() == name).map(|b| b.0.clone());
+    let taken = std::fs::read_dir(&d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().to_ascii_lowercase() == lower && own.as_ref() != Some(&e.path()));
+    let named = all(cfg).unwrap_or_default().iter().filter(|x| x.2.title() == name && own.as_ref() != Some(&x.0)).count();
+    if taken || named > 0 {
         return Err("Unraid garde déjà un modèle de ce nom : choisis-en un autre, ou supprime l'ancien dans Unraid".into());
     }
-    let new = check(cfg, name, p, form, None).await?;
-    let mut out = pull(&new.image()).await?;
+    let file = own.unwrap_or(file);
+    let new = check(cfg, name, p, form, base.as_ref().map(|b| &b.2)).await?;
+    let mut out = fetch(&new.image(), p).await?;
+    let was = std::fs::read(&file).ok();
     std::fs::create_dir_all(&d)?;
     write_atomic(&file, new.text().as_bytes(), 0o600)?;
     let made = remake(cfg, name, None, true).await;
     if state(cfg, name).await.is_none() {
-        let _ = std::fs::remove_file(&file);
+        // Rien n'a été créé : la clé USB revient comme avant.
+        let _ = match was {
+            Some(t) => write_atomic(&file, &t, 0o600),
+            None => std::fs::remove_file(&file),
+        };
         return Err(made.err().unwrap_or_default().into());
     }
     if p["start"] == true
@@ -380,5 +469,50 @@ mod tests {
         let f = json!({"image": "demo:1", "network": "bridge", "fields": [{"kind": "Label", "name": "x", "target": "x.y", "value": "z"}]});
         apply(&cfg, "ancien", &json!({"sha256": v["sha256"], "form": f})).await.unwrap();
         assert!(env("ancien").await.contains("\"Memory\":134217728"));
+
+        // Enlevé, puis repris de son template : même fichier, mot de passe gardé et jamais montré.
+        exec::run("docker", &["rm", "-f", "essai"], 60).await;
+        let l = view(&cfg, None).await.unwrap()["saved"].clone();
+        let of = |n: &str| l.as_array().unwrap().iter().find(|x| x["name"] == n).unwrap().clone();
+        assert!(of("essai")["used"] == false && of("ancien")["used"] == true && !l.to_string().contains(".xml"), "{l}");
+        let id = of("essai")["id"].as_str().unwrap().to_owned();
+        let v = saved(&cfg, &id).await.unwrap();
+        assert!(!v.to_string().contains("pwned") && saved(&cfg, "../../boot").await.is_err(), "{v}");
+        let ask = |sha: &Value, f: Value| json!({"new": true, "from": id, "sha256": sha, "form": f});
+        assert!(apply(&cfg, "essai", &ask(&json!("0"), edit("8086"))).await.is_err(), "template changé entre-temps");
+        apply(&cfg, "essai", &ask(&v["sha256"], edit("8086"))).await.unwrap();
+        assert!(env("essai").await.contains("pwned") && up("essai").await.unwrap()["state"] == "running");
+        assert_eq!(all(&cfg).unwrap().iter().filter(|x| x.2.title() == "essai").count(), 1);
+        // Un deuxième sous un autre nom, sans toucher au premier.
+        let v = saved(&cfg, &id).await.unwrap();
+        let mut f = edit("8090");
+        f["fields"][1]["value"] = "/mnt/user/appdata/double".into();
+        apply(&cfg, "double", &ask(&v["sha256"], f)).await.unwrap();
+        assert!(up("double").await.is_some() && saved(&cfg, &id).await.unwrap()["sha256"] == v["sha256"]);
+        // Des paramètres en plus gardés dans le template : signature critique.
+        let id2 = of("ancien")["id"].clone();
+        let v2 = saved(&cfg, id2.as_str().unwrap()).await.unwrap();
+        let f = json!({"image": "demo:1", "network": "bridge", "fields": []});
+        let mut p = json!({"new": true, "from": id2, "sha256": v2["sha256"], "form": f});
+        assert!(apply(&cfg, "ancien2", &p).await.unwrap_err().to_string().contains("paramètres en plus"));
+        p["allow_dangerous"] = true.into();
+        apply(&cfg, "ancien2", &p).await.unwrap();
+        assert!(env("ancien2").await.contains("\"Memory\":134217728"));
+
+        // Image prise dans un fichier : jamais téléchargée ; absente, rien n'est créé.
+        let f = json!({"image": "absente:9", "network": "bridge", "fields": []});
+        assert!(apply(&cfg, "autre", &json!({"new": true, "local": true, "form": f})).await.unwrap_err().to_string().contains("pas dans le fichier"));
+        assert!(up("autre").await.is_none() && find(&cfg, "autre").is_err());
+        // Un nouveau fichier du même nom, qui ne démarre pas : l'ancienne image revient sous ce nom.
+        let was = up("essai").await.unwrap();
+        exec::run("docker", &["tag", "tombe:1", "demo:1"], 30).await;
+        let v = view(&cfg, Some("essai")).await.unwrap();
+        let bad = apply(&cfg, "essai", &json!({"local": true, "sha256": v["sha256"], "form": edit("8086")})).await.unwrap_err().to_string();
+        assert!(bad.contains("L'ancienne configuration est revenue"), "{bad}");
+        assert!(up("essai").await.unwrap()["image_id"] == was["image_id"] && json!(image_id("demo:1").await) == was["image_id"]);
+        // Et un bon : le docker l'utilise.
+        exec::run("docker", &["tag", "bon:2", "demo:1"], 30).await;
+        apply(&cfg, "essai", &json!({"local": true, "sha256": v["sha256"], "form": edit("8086")})).await.unwrap();
+        assert!(up("essai").await.unwrap()["image_id"] != was["image_id"]);
     }
 }

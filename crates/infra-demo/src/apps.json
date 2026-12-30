@@ -1,0 +1,458 @@
+{
+ "last_updated_timestamp": 1798380000,
+ "applist": [
+  {
+   "Name": "Jellyfin",
+   "Repo": "exemple's Repository",
+   "Repository": "jellyfin/jellyfin:latest",
+   "Overview": "Regarde tes films, séries et musiques depuis n'importe quel appareil.",
+   "CategoryList": [
+    "MediaServer-Video"
+   ],
+   "Config": [
+    {
+     "value": "8096",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "8096",
+      "Default": "8096",
+      "Mode": "tcp",
+      "Description": "La page de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/jellyfin",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/jellyfin",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "",
+     "@attributes": {
+      "Name": "Films",
+      "Type": "Path",
+      "Target": "/films",
+      "Default": "",
+      "Mode": "ro",
+      "Description": "Tes films.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "99",
+     "@attributes": {
+      "Name": "PUID",
+      "Type": "Variable",
+      "Target": "PUID",
+      "Default": "99",
+      "Mode": "",
+      "Description": "",
+      "Required": "false",
+      "Mask": "false",
+      "Display": "advanced"
+     }
+    },
+    {
+     "value": "100",
+     "@attributes": {
+      "Name": "PGID",
+      "Type": "Variable",
+      "Target": "PGID",
+      "Default": "100",
+      "Mode": "",
+      "Description": "",
+      "Required": "false",
+      "Mask": "false",
+      "Display": "advanced"
+     }
+    }
+   ],
+   "downloads": 900000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/jellyfin",
+   "Official": true,
+   "WebUI": "http://[IP]:[PORT:8096]/"
+  },
+  {
+   "Name": "Uptime-Kuma",
+   "Repo": "exemple's Repository",
+   "Repository": "louislam/uptime-kuma:1",
+   "Overview": "Surveille tes sites et te prévient quand un ne répond plus.",
+   "CategoryList": [
+    "Tools",
+    "Network-Other"
+   ],
+   "Config": [
+    {
+     "value": "3001",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "3001",
+      "Default": "3001",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/uptime-kuma",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/uptime-kuma",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 90000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/uptime-kuma",
+   "WebUI": "http://[IP]:[PORT:3001]/"
+  },
+  {
+   "Name": "Nextcloud",
+   "Repo": "exemple's Repository",
+   "Repository": "nextcloud:latest",
+   "Overview": "Tes fichiers, ton calendrier et tes contacts chez toi.",
+   "CategoryList": [
+    "Cloud",
+    "Productivity"
+   ],
+   "Config": [
+    {
+     "value": "8080",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "80",
+      "Default": "8080",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/nextcloud",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/nextcloud",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/nextcloud",
+     "@attributes": {
+      "Name": "Fichiers",
+      "Type": "Path",
+      "Target": "/data",
+      "Default": "/mnt/user/nextcloud",
+      "Mode": "rw",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "",
+     "@attributes": {
+      "Name": "Mot de passe admin",
+      "Type": "Variable",
+      "Target": "NEXTCLOUD_ADMIN_PASSWORD",
+      "Default": "",
+      "Mode": "",
+      "Description": "Choisis-en un long.",
+      "Required": "true",
+      "Mask": "true",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 700000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/nextcloud",
+   "Official": true
+  },
+  {
+   "Name": "Grafana",
+   "Repo": "exemple's Repository",
+   "Repository": "grafana/grafana:latest",
+   "Overview": "Des graphiques avec toutes tes données.",
+   "CategoryList": [
+    "Tools"
+   ],
+   "Config": [
+    {
+     "value": "3000",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "3000",
+      "Default": "3000",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/grafana",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/grafana",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 400000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/grafana",
+   "Official": true
+  },
+  {
+   "Name": "WireGuard-Easy",
+   "Repo": "exemple's Repository",
+   "Repository": "ghcr.io/example/wg-easy",
+   "Overview": "Un VPN WireGuard avec une page simple.",
+   "CategoryList": [
+    "Network-VPN"
+   ],
+   "Config": [
+    {
+     "value": "51820",
+     "@attributes": {
+      "Name": "VPN",
+      "Type": "Port",
+      "Target": "51820",
+      "Default": "51820",
+      "Mode": "udp",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "51821",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "51821",
+      "Default": "51821",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/wireguard-easy",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/wireguard-easy",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 30000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/wireguard-easy",
+   "ExtraParams": "--restart unless-stopped --cap-add=NET_ADMIN --sysctl net.ipv4.ip_forward=1"
+  },
+  {
+   "Name": "Gestion-Docker",
+   "Repo": "quelquun's Repository",
+   "Repository": "example/gestion-docker",
+   "Overview": "Voit et commande tous les dockers.",
+   "CategoryList": [
+    "Tools"
+   ],
+   "Config": [
+    {
+     "value": "9000",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "9000",
+      "Default": "9000",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "false",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/var/run/docker.sock",
+     "@attributes": {
+      "Name": "Docker",
+      "Type": "Path",
+      "Target": "/var/run/docker.sock",
+      "Default": "/var/run/docker.sock",
+      "Mode": "rw",
+      "Description": "",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 20000000,
+   "Network": "bridge",
+   "Privileged": "true",
+   "Project": "https://example.com/gestion-docker"
+  },
+  {
+   "Name": "Home-Assistant",
+   "Repo": "exemple's Repository",
+   "Repository": "homeassistant/home-assistant",
+   "Overview": "Commande ta maison.",
+   "CategoryList": [
+    "HomeAutomation"
+   ],
+   "Config": [
+    {
+     "value": "/mnt/user/appdata/home-assistant",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/home-assistant",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 500000000,
+   "Network": "host",
+   "Privileged": "false",
+   "Project": "https://example.com/home-assistant",
+   "Official": true
+  },
+  {
+   "Name": "AdGuard-Home",
+   "Repo": "exemple's Repository",
+   "Repository": "adguard/adguardhome",
+   "Overview": "Bloque les pubs pour toute la maison.",
+   "CategoryList": [
+    "Network-DNS"
+   ],
+   "Config": [
+    {
+     "value": "53",
+     "@attributes": {
+      "Name": "DNS",
+      "Type": "Port",
+      "Target": "53",
+      "Default": "53",
+      "Mode": "udp",
+      "Description": "",
+      "Required": "false",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "3000",
+     "@attributes": {
+      "Name": "Page web",
+      "Type": "Port",
+      "Target": "3000",
+      "Default": "3000",
+      "Mode": "tcp",
+      "Description": "",
+      "Required": "false",
+      "Mask": "false",
+      "Display": "always"
+     }
+    },
+    {
+     "value": "/mnt/user/appdata/adguard-home",
+     "@attributes": {
+      "Name": "Dossier de l'app",
+      "Type": "Path",
+      "Target": "/config",
+      "Default": "/mnt/user/appdata/adguard-home",
+      "Mode": "rw",
+      "Description": "Les réglages de l'app.",
+      "Required": "true",
+      "Mask": "false",
+      "Display": "always"
+     }
+    }
+   ],
+   "downloads": 100000000,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/adguard-home",
+   "Beta": "true"
+  },
+  {
+   "Name": "Un-Plugin",
+   "Repo": "exemple's Repository",
+   "Repository": "example/plugin",
+   "Overview": "Ne doit pas apparaître.",
+   "CategoryList": [
+    "Tools"
+   ],
+   "Config": [],
+   "downloads": 1,
+   "Network": "bridge",
+   "Privileged": "false",
+   "Project": "https://example.com/un-plugin",
+   "Plugin": true
+  }
+ ]
+}

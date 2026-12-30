@@ -723,6 +723,11 @@ impl Ctx<'_> {
                 }
                 Ok(json!({"images": l, "checked": app.db.setting("images_checked")}))
             }
+            ("GET", ["apps"]) => {
+                let q = |k: &str| query(self.query, k).and_then(unescape).filter(|v| v.len() <= 200).unwrap_or_default();
+                crate::apps::search(app, &q("q"), &q("cat")).await
+            }
+            ("GET", ["apps", i]) => crate::apps::view(app, i).await,
             ("GET", ["releases"]) => Ok(releases::report(app)),
             ("POST", ["releases", "check"]) => releases::check(app).await.map(|()| json!({})),
             ("POST", ["updates", "check"]) => {

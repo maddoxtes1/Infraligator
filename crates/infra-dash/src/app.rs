@@ -36,6 +36,8 @@ pub struct Settings {
     /// D'où viennent les nouvelles versions : adresse https ou dossier. Vide :
     /// l'adresse du projet, si elle a été donnée à la compilation.
     pub releases: Option<String>,
+    /// Une copie locale du catalogue Apps d'Unraid, ou une autre adresse.
+    pub apps: Option<String>,
 }
 
 impl Settings {
@@ -69,6 +71,11 @@ impl Settings {
             releases: match get("RELEASES") {
                 Some(r) if r.starts_with('/') || r.starts_with("https://") => Some(r),
                 Some(_) => return Err("INFRA_DASH_RELEASES : adresse https:// ou dossier attendu".into()),
+                None => None,
+            },
+            apps: match get("APPS") {
+                Some(r) if r.starts_with('/') || r.starts_with("https://") => Some(r),
+                Some(_) => return Err("INFRA_DASH_APPS : adresse https:// ou fichier attendu".into()),
                 None => None,
             },
             data,

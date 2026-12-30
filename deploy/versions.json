@@ -2,6 +2,22 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.10.9",
+      "date": "2026-12-30",
+      "fr": [
+        "Le catalogue Community Applications d'Unraid dans le dashboard : cherche une app, remplis ses cases, signe, et Unraid l'installe.",
+        "Un docker sur Unraid peut aussi partir d'un template déjà gardé sur ton Unraid, ou d'une image .tar prise sur ton PC.",
+        "Avant de signer, le dashboard écrit en clair ce que l'app pourra faire sur Unraid. Les « Extra Parameters » d'une app ne sont jamais appliqués d'ici.",
+        "Les images des dockers sont mieux trouvées toutes seules : par le nom complet de l'app, même au milieu, et par le nom du docker quand son image n'en dit rien."
+      ],
+      "en": [
+        "Unraid's Community Applications catalogue in the dashboard: search for an app, fill in its boxes, sign, and Unraid installs it.",
+        "A container on Unraid can also start from a template your Unraid already keeps, or from a .tar image on your PC.",
+        "Before you sign, the dashboard states plainly what the app will be able to do on Unraid. An app's \"Extra Parameters\" are never applied from here.",
+        "Container pictures are found more often by themselves: from the app's full name, even in the middle, and from the container's name when its image says nothing."
+      ]
+    },
+    {
       "version": "0.10.8",
       "date": "2026-12-30",
       "fr": [

@@ -176,7 +176,7 @@ fn row(c: &Container) -> Row {
             None if way == 1 => format!("{}/", c.machine),
             None => String::new(),
         }),
-        icon: (format!("docker:{}", key(c)), crate::images::auto(&text_of(&d["image"]))),
+        icon: (format!("docker:{}", key(c)), crate::images::auto_for(&text_of(&d["image"]), &c.name)),
         first: false,
         // Sa machine est arrêtée : il ne compte plus dans les totaux.
         pale: !here,
@@ -327,7 +327,9 @@ pub fn list(scope: &str, first: &str) -> impl IntoView + use<> {
             ));
         }
         if unraid {
-            l.push(("unraid", t("Un docker sur Unraid", "A container on Unraid"), t("Les mêmes cases que dans Unraid", "The same boxes as in Unraid")));
+            l.push(("apps", t("Une app d'Unraid", "An Unraid app"), t("Le catalogue Community Applications", "The Community Applications catalogue")));
+            l.push(("unraid", t("Un docker sur Unraid", "A container on Unraid"), t("Des cases vides, ou une image .tar", "Empty boxes, or a .tar image")));
+            l.push(("kept", t("Un template d'Unraid", "An Unraid template"), t("Ceux que ton Unraid garde déjà", "Those your Unraid already keeps")));
         }
         if compose {
             l.push(("tpl", t("Depuis un template", "From a template"), t("Un des tiens, déjà préparé", "One of yours, already prepared")));
@@ -341,6 +343,8 @@ pub fn list(scope: &str, first: &str) -> impl IntoView + use<> {
             (false, false, None) => ().into_any(),
             (compose, unraid, _) => add_menu(kinds(compose, unraid), move |k| match k {
                 "tpl" => editor::shelf(a),
+                "apps" => tower::apps(a, &here()),
+                "kept" => tower::kept(a, &here()),
                 "unraid" => tower::create(a, &here()),
                 _ => editor::create(a, &here()),
             }),
@@ -385,7 +389,7 @@ fn stacks(l: &[Container]) -> Vec<Group> {
         if out.iter().any(|g| g.key == key) {
             continue;
         }
-        let first = crate::images::auto(&text_of(&c.data["image"]));
+        let first = crate::images::auto_for(&text_of(&c.data["image"]), &c.name);
         let (m, s2) = (c.machine_name.to_lowercase(), s.to_lowercase());
         out.push(Group {
             icon: (format!("stack:{key}"), if first.is_empty() { crate::images::drawn("layers") } else { first }),

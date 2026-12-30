@@ -222,6 +222,7 @@ fn steps(a: App, n: New) -> impl IntoView {
                     {move || n.code.with(Option::is_none).then(|| view! { <p class="small" role="status">{match n.seen.get() {
                         "sent" => t("Programme envoyé, installation en cours…", "Program sent, installing…"),
                         "ready" => t("La machine répond, liaison en cours…", "The machine answers, connecting…"),
+                        _ if n.mode.get() == "proxmox" => t("En attente du Proxmox… Si son pare-feu est fermé, ouvre le port de l'agent, pour l'adresse du dashboard seulement.", "Waiting for Proxmox… If its firewall is closed, open the agent's port, for the dashboard's address only."),
                         _ => t("En attente de la machine… Le pare-feu doit laisser le dashboard joindre son port.", "Waiting for the machine… The firewall must let the dashboard reach its port."),
                     }}</p> })}
                     {move || n.err.get().map(|e| view! { <p class="note bad">{e}</p>{button(t("Réessayer", "Try again"), "", move || async move { n.err.set(None); watch(a, n); Ok(()) })} })}

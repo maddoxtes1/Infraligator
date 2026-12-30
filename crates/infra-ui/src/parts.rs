@@ -369,7 +369,7 @@ fn target(a: App, p: &Part, i: &Item, class: &'static str) -> AnyView {
 
 /// Ce que `go` ouvre a son image : la même que dans les pages Docker et Machines.
 fn picture(a: App, go: &Go) -> Option<(String, String)> {
-    use crate::images::{auto, for_machine};
+    use crate::images::{auto_for, for_machine};
     a.view.with_untracked(|v| match go {
         Go::Container(m, c) => {
             let image = arr(&v["machines"])
@@ -381,7 +381,7 @@ fn picture(a: App, go: &Go) -> Option<(String, String)> {
                 })
                 .find(|x| x["name"] == c.as_str())
                 .map(|x| text_of(&x["image"]));
-            Some((format!("docker:{m}/{c}"), auto(&image.unwrap_or_default())))
+            Some((format!("docker:{m}/{c}"), auto_for(&image.unwrap_or_default(), c)))
         }
         Go::Page(to) => {
             let id = to.strip_prefix("/machines/")?;

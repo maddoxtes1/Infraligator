@@ -58,12 +58,21 @@ pub fn auto(image: &str) -> String {
     let last = parts.last().and_then(|l| l.split(':').next()).unwrap_or("");
     let owner = if parts.len() > 1 { parts[parts.len() - 2] } else { "" };
     let whole = |s: &str| logos().find(|l| s.len() > 1 && flat(l) == flat(s));
+    // « serveur-plex-anime-downloader-1 » : un logo de plusieurs mots trouvé en entier, le plus long.
+    let inside = format!("-{}-", last.to_lowercase().replace('_', "-"));
+    let long = || logos().filter(|l| l.contains('-') && inside.contains(&format!("-{l}-"))).max_by_key(|l| l.len());
     let hit = whole(last)
+        .or_else(long)
         .or_else(|| whole(owner).filter(|_| !owner.contains('.')))
         // « postgres-alpine », « paperless-ngx » : le début du nom suffit.
         .or_else(|| last.match_indices('-').rev().find_map(|(i, _)| whole(&last[..i])))
         .or_else(|| last.split('-').find_map(whole));
     hit.map(|l| format!("l:{l}")).unwrap_or_default()
+}
+
+/// Image inconnue (faite sur place, sans nom) : le nom du docker aide.
+pub fn auto_for(image: &str, name: &str) -> String {
+    Some(auto(image)).filter(|i| !i.is_empty()).unwrap_or_else(|| auto(name))
 }
 
 pub fn drawn(name: &str) -> String {
@@ -80,6 +89,11 @@ fn show(icon: &str) -> AnyView {
         }
         None => view! { <svg viewBox="0 0 24 24"><path d=DRAWN[1].1 /></svg> }.into_any(),
     }
+}
+
+/// L'image fournie pour cette image Docker. Jamais celle d'un site inconnu.
+pub fn of_image(image: &str) -> AnyView {
+    view! { <span class="ico" aria-hidden="true">{show(&auto(image))}</span> }.into_any()
 }
 
 /// L'image choisie pour `key`, sinon `fallback`.

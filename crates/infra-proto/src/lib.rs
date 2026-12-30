@@ -6,6 +6,7 @@
 
 pub mod action;
 pub mod canon;
+pub mod catalog;
 pub mod compose;
 pub mod dockerman;
 pub mod envelope;

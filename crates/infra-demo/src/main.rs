@@ -53,6 +53,14 @@ fn shift(v: &mut Value, at: i64, by: i64) {
     }
 }
 
+/// Le catalogue d'apps, avec le vrai code et des apps inventées.
+fn apps(api: &str, query: &str) -> Option<Option<Value>> {
+    let rest = api.strip_prefix("apps")?;
+    let c = infra_proto::catalog::Catalog::read(include_bytes!("apps.json")).ok()?;
+    let get = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).unwrap_or("").replace("%2D", "-").replace("%20", " ");
+    Some(if rest.is_empty() { Some(c.search(&get("q"), &get("cat"), 60)) } else { rest.trim_start_matches('/').parse().ok().and_then(|i| c.view(i)) })
+}
+
 /// Courbe inventée, stable pour un même nom.
 fn metrics(query: &str) -> Value {
     let get = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).unwrap_or("");
@@ -104,6 +112,9 @@ fn answer(sim: &Sim, method: &str, target: &str, auth: &str, body: &[u8]) -> (u1
     if let Some(api) = path.strip_prefix("/api/") {
         if api == "metrics" {
             return js(200, metrics(query));
+        }
+        if let Some(r) = apps(api, query) {
+            return r.map_or_else(|| js(404, json!({"error": "not_found"})), |v| js(200, v));
         }
         if let Some(b) =
             api.strip_prefix("icons/").filter(|_| method == "GET").and_then(|h| sim.lock().unwrap_or_else(PoisonError::into_inner).pngs.get(h).cloned())
