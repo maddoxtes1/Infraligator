@@ -73,6 +73,11 @@ fn sealed(b: &Value) -> Result<Value, BoxError> {
     Ok(json!({"iv": f("iv", 32)?, "data": f("data", 1024)?}))
 }
 
+/// Un nouveau mot de passe : sa preuve et son sel, faits par la page.
+pub fn fresh(b: &Value) -> Result<(String, String), BoxError> {
+    Ok((proof(&b["new"])?.to_owned(), salt(&b["salt"])?.to_owned()))
+}
+
 fn salt(v: &Value) -> Result<&str, BoxError> {
     v.as_str().filter(|s| unb64(s).is_some_and(|b| b.len() == 16)).ok_or_else(|| "bad_value".into())
 }
@@ -234,7 +239,8 @@ impl Auth {
         let pw = tokio::task::spawn_blocking(move || verify_password(&given, &stored)).await?;
         let step = matching(&app.secrets.get("totp")?, b["otp"].as_str().unwrap_or(""), now());
         let (true, Some(step)) = (pw, step) else {
-            self.fail(app, ip, "code");
+            // Pour le journal seulement : la réponse ne dit pas lequel est faux.
+            self.fail(app, ip, if pw { "code" } else { "password" });
             return Err("bad_login".into());
         };
         if app.db.setting("otp_step").and_then(|v| v.as_i64()).is_some_and(|last| step <= last) {
@@ -313,7 +319,7 @@ impl Auth {
     // --- téléphone perdu : code créé sur la console, jamais par le web --------
 
     pub fn code_recover_start(&self, app: &App, ip: &str, b: &Value) -> Result<Value, BoxError> {
-        self.check_reset(app, ip, b)?;
+        self.check_reset(app, ip, b, "login")?;
         let secret = random::<20>().to_vec();
         let host = app.db.setting_str("rp_id").ok_or("not_setup")?;
         let r = show(&secret, &host);
@@ -322,7 +328,7 @@ impl Auth {
     }
 
     pub fn code_recover_finish(&self, app: &App, ip: &str, b: &Value) -> Result<(), BoxError> {
-        self.check_reset(app, ip, b)?;
+        self.check_reset(app, ip, b, "login")?;
         let mut g = self.step();
         let s = g.as_ref().ok_or("expired")?;
         matching(&s.secret, b["otp"].as_str().unwrap_or(""), now()).ok_or("bad_otp")?;

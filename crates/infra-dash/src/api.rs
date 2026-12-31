@@ -211,7 +211,7 @@ async fn route(app: Shared, ui: &Ui, peer: IpAddr, req: Request<Incoming>, path:
         ("GET", ["state"]) => {
             return json_response(
                 StatusCode::OK,
-                &json!({"setup": app.auth.needs_setup(), "mode": if by_code { "code" } else { "passkey" }, "salt": app.db.setting("password_salt"), "lang": app.lang(), "reset": app.db.setting("reset").is_some(), "terminal": cfg!(feature = "ssh-terminal"), "device": app.cfg.root_cert.is_some()}),
+                &json!({"setup": app.auth.needs_setup(), "mode": if by_code { "code" } else { "passkey" }, "salt": app.db.setting("password_salt"), "lang": app.lang(), "reset": app.db.setting("reset").map(|r| r["what"].as_str().unwrap_or("login").to_owned()), "terminal": cfg!(feature = "ssh-terminal"), "device": app.cfg.root_cert.is_some()}),
             );
         }
         // Rien de secret : ce certificat est fait pour être ajouté sur les appareils.
@@ -403,6 +403,10 @@ async fn public(app: &Shared, ip: &str, origin: &str, by_code: bool, req: Reques
     };
     let r: Result<Reply, BoxError> = async {
         Ok(match segs {
+            ["recover", "password"] => {
+                app.auth.recover_password(app, ip, by_code, &b).await?;
+                json_response(StatusCode::OK, &json!({}))
+            }
             // Un seul des deux chemins existe, selon le choix fait à l'installation.
             ["setup", "start"] if by_code => {
                 let (a, ip, o) = (app.clone(), ip.to_owned(), origin.to_owned());

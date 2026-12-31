@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "infra-common"
-version = "0.10.1103"
+version = "0.10.1104"
 dependencies = [
  "hyper",
  "hyper-util",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "infra-proto"
-version = "0.10.1103"
+version = "0.10.1104"
 dependencies = [
  "base64",
  "ring",

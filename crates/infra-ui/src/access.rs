@@ -137,14 +137,46 @@ fn ready(label: &'static str, v: Text, otp: bool) -> impl IntoView {
     }
 }
 
+/// Mot de passe oublié, avec un code donné par la console du serveur.
+fn forgotten(by_code: bool) -> impl IntoView {
+    let (code, new, new2) = (Text::default(), Text::default(), Text::default());
+    let go = move || async move {
+        let (n, c) = (new.get_untracked(), code.get_untracked());
+        if n != new2.get_untracked() {
+            return Err(t("Les deux mots de passe sont différents.", "The two passwords are different.").into());
+        }
+        if n.chars().count() < 12 {
+            return Err("password_short".into());
+        }
+        let b = if by_code {
+            let salt = js::new_salt();
+            json!({"code": c, "new": js::text(js::password_proof(&n, &salt).await)?, "salt": salt})
+        } else {
+            json!({"code": c, "new": n})
+        };
+        public("/api/recover/password", b).await?;
+        let _ = window().location().reload();
+        Ok(())
+    };
+    view! {
+        <h1>{t("Mot de passe oublié", "Forgotten password")}</h1>
+        {field(t("Code donné par « infra-dash admin reset-password »", "Code given by \"infra-dash admin reset-password\""), code, "text", "")}
+        {field(t("Nouveau mot de passe (12 caractères ou plus)", "New password (12 characters or more)"), new, "password", "")}
+        {field(t("Encore une fois", "Once more"), new2, "password", "")}
+        <p class="muted small">{if by_code { t("Toutes les sessions sont fermées. Tes codes à 6 chiffres et ta phrase secrète ne changent pas.", "All sessions are closed. Your 6-digit codes and your passphrase do not change.") } else { t("Toutes les sessions sont fermées. Tes passkeys ne changent pas.", "All sessions are closed. Your passkeys do not change.") }}</p>
+        {button(t("Changer le mot de passe", "Change the password"), "primary", go)}
+    }
+}
+
 pub fn login_code(st: &Value) -> impl IntoView {
     let a = app();
     let (pw, otp, code) = (Text::default(), Text::default(), Text::default());
     let salt = StoredValue::new(text_of(&st["salt"]));
     let recover = RwSignal::new(false);
+    let lost = RwSignal::new(false);
     let fresh = RwSignal::new(None::<Value>);
     let err = RwSignal::new(None::<String>);
-    let can_reset = st["reset"] == true;
+    let (can_reset, forgot) = (st["reset"] == "login", st["reset"] == "password");
     // Le mot de passe, puis le code. Rien n'est vérifié entre les deux : dire
     // tout de suite si le mot de passe est bon aiderait à le deviner.
     let second = RwSignal::new(false);
@@ -177,7 +209,9 @@ pub fn login_code(st: &Value) -> impl IntoView {
     };
     view! {
         <div class="center"><div class="card">
-            {move || if recover.get() {
+            {move || if lost.get() {
+                forgotten(true).into_any()
+            } else if recover.get() {
                 view! {
                     <h1>{t("Codes perdus", "Lost codes")}</h1>
                     {move || match fresh.get() {
@@ -210,6 +244,7 @@ pub fn login_code(st: &Value) -> impl IntoView {
                         }.into_any() }}
                         {move || err.get().map(|e| view! { <p class="note bad" role="alert">{e}</p> })}
                         {can_reset.then(|| view! { <p><button type="button" class="link" on:click=move |_| recover.set(true)>{t("Codes perdus", "Lost codes")}</button></p> })}
+                        {forgot.then(|| view! { <p><button type="button" class="link" on:click=move |_| lost.set(true)>{t("Mot de passe oublié", "Forgotten password")}</button></p> })}
                     </div>
                 }.into_any()
             }}
@@ -281,8 +316,9 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
     let st = st.clone();
     let (pw, code) = (Text::default(), Text::default());
     let recover = RwSignal::new(false);
+    let lost = RwSignal::new(false);
     let err = RwSignal::new(None::<String>);
-    let can_reset = st["reset"] == true;
+    let (can_reset, forgot) = (st["reset"] == "login", st["reset"] == "password");
     set_lang(st["lang"].as_str().unwrap_or("fr"));
     let go = move || async move {
         err.set(None);
@@ -311,7 +347,9 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
     };
     view! {
         <div class="center"><div class="card">
-            {move || if recover.get() {
+            {move || if lost.get() {
+                forgotten(false).into_any()
+            } else if recover.get() {
                 view! {
                     <h1>{t("Passkey perdue", "Lost passkey")}</h1>
                     {field(t("Code donné par « infra-dash admin reset-login »", "Code given by \"infra-dash admin reset-login\""), code, "text", "")}
@@ -325,6 +363,7 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
                         <button class="primary" disabled=a.busy>{t("Continuer avec ma passkey", "Continue with my passkey")}</button>
                         {move || err.get().map(|e| view! { <p class="note bad" role="alert">{e}</p> })}
                         {can_reset.then(|| view! { <p><button type="button" class="link" on:click=move |_| recover.set(true)>{t("Passkey perdue", "Lost passkey")}</button></p> })}
+                        {forgot.then(|| view! { <p><button type="button" class="link" on:click=move |_| lost.set(true)>{t("Mot de passe oublié", "Forgotten password")}</button></p> })}
                         {crate::device::link(&st)}
                     </form>
                 }.into_any()

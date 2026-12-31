@@ -367,14 +367,14 @@ impl Auth {
     // --- passkey n° 1 perdue : code créé sur la console, jamais par le web ----
 
     pub fn recover_start(&self, app: &App, ip: &str, b: &Value) -> Result<Value, BoxError> {
-        self.check_reset(app, ip, b)?;
+        self.check_reset(app, ip, b, "login")?;
         let c = token();
         self.register.lock().unwrap_or_else(|e| e.into_inner()).insert(-1, (c.clone(), now() + CHALLENGE_TTL));
         Ok(creation(&app.db.setting_str("rp_id").ok_or("not_setup")?, &c, "admin (connexion)", vec![]))
     }
 
     pub fn recover_finish(&self, app: &App, ip: &str, b: &Value) -> Result<(), BoxError> {
-        self.check_reset(app, ip, b)?;
+        self.check_reset(app, ip, b, "login")?;
         let (cred, cose) = self.register_finish(app, -1, b)?;
         app.db.tx(|t| {
             t.execute("DELETE FROM passkeys", [])?;
@@ -386,10 +386,41 @@ impl Auth {
         Ok(())
     }
 
-    fn check_reset(&self, app: &App, ip: &str, b: &Value) -> Result<(), BoxError> {
+    /// Mot de passe oublié. La passkey ou les codes à 6 chiffres restent les
+    /// mêmes et seront demandés juste après : ce code seul n'ouvre rien.
+    pub async fn recover_password(&self, app: &App, ip: &str, by_code: bool, b: &Value) -> Result<(), BoxError> {
+        let _gate = self.gate.lock().await;
+        self.check_reset(app, ip, b, "password")?;
+        let (new, salt) = if by_code {
+            let (p, s) = code::fresh(b)?;
+            (p, Some(json!(s).to_string()))
+        } else {
+            let p = b["new"].as_str().unwrap_or("");
+            if p.chars().count() < 12 || p.len() > 1024 {
+                return Err("password_short".into());
+            }
+            (p.to_owned(), None)
+        };
+        let h = tokio::task::spawn_blocking(move || hash_password(&new)).await?;
+        app.db.tx(|t| {
+            t.execute("UPDATE users SET password=?1 WHERE id=1", [h])?;
+            if let Some(s) = salt {
+                t.execute("UPDATE settings SET value=?1 WHERE key='password_salt'", [s])?;
+            }
+            t.execute("DELETE FROM sessions", [])?;
+            t.execute("DELETE FROM settings WHERE key='reset'", [])
+        })?;
+        self.succeeded(ip, "admin");
+        app.log("password.reset", "", "admin", "done", json!({"ip": ip}))?;
+        Ok(())
+    }
+
+    /// `what` : ce que ce code de la console permet de refaire, et rien d'autre.
+    fn check_reset(&self, app: &App, ip: &str, b: &Value, what: &str) -> Result<(), BoxError> {
         self.allowed(ip, "reset")?;
         let r = app.db.setting("reset").unwrap_or_default();
         let good = r["exp"].as_i64().is_some_and(|e| now() < e)
+            && r["what"].as_str().unwrap_or("login") == what
             && ct_eq(r["hash"].as_str().unwrap_or("").as_bytes(), hash(b["code"].as_str().unwrap_or("").trim()).as_bytes());
         if good {
             return Ok(());

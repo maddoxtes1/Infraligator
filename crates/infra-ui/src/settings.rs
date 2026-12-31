@@ -276,7 +276,7 @@ fn login(a: App) -> impl IntoView {
         let which = RwSignal::new(mine.first().map(|k| k.0.clone()).unwrap_or_default());
         return view! {
             <div class="card"><h2>{t("Connexion", "Login")}</h2>
-                <p class="muted small">{t("Mot de passe et code à 6 chiffres. Téléphone perdu ? Lance « infra-dash admin reset-login » sur le serveur.", "Password and 6-digit code. Lost your phone? Run \"infra-dash admin reset-login\" on the server.")}</p>
+                <p class="muted small">{t("Mot de passe et code à 6 chiffres. Téléphone perdu ? Lance « infra-dash admin reset-login » sur le serveur. Mot de passe oublié ? « infra-dash admin reset-password ».", "Password and 6-digit code. Lost your phone? Run \"infra-dash admin reset-login\" on the server. Forgot your password? \"infra-dash admin reset-password\".")}</p>
                 <h3>{t("Changer le mot de passe", "Change the password")}</h3>
                 {field(t("Mot de passe actuel", "Current password"), cur, "password", "")}
                 {field(t("Code à 6 chiffres", "6-digit code"), name, "otp", "")}

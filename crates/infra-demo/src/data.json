@@ -2107,7 +2107,7 @@
  "state": {
   "setup": false,
   "lang": "fr",
-  "reset": false,
+  "reset": null,
   "terminal": true
  }
 }

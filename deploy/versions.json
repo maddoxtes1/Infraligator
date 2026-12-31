@@ -2,9 +2,11 @@
   "v": 1,
   "releases": [
     {
-      "version": "0.10.1103",
-      "date": "2026-12-30",
+      "version": "0.10.1104",
+      "date": "2026-12-31",
       "fr": [
+        "Mot de passe oublié : « infra-dash admin reset-password » sur le serveur donne un code valable 15 minutes pour en choisir un nouveau. Tes codes à 6 chiffres ou ta passkey restent demandés.",
+        "Journal : une connexion refusée dit si c'était le mot de passe ou le code. La page, elle, ne le dit à personne.",
         "Page Versions : chaque version dit si elle est « En test » ou « Vérifiée ». Le nom garde « beta » jusqu'à la 1.0.0.",
         "Page Versions : « Impossible à vérifier » au lieu de « À jour » quand la liste des versions est refusée ou illisible, et d'où elle vient.",
         "Page Mises à jour : la vérification automatique de chaque jour est écrite, avec sa date. Une machine qui ne peut pas vérifier ses paquets n'est plus dite « À jour ».",
@@ -31,6 +33,8 @@
         "Les licences de tous les composants sont jointes à chaque version."
       ],
       "en": [
+        "Forgotten password: \"infra-dash admin reset-password\" on the server gives a code valid for 15 minutes to choose a new one. Your 6-digit codes or your passkey are still required.",
+        "Log: a refused login says whether it was the password or the code. The page itself tells no one.",
         "Versions page: each version says whether it is \"In testing\" or \"Verified\". The name keeps \"beta\" until 1.0.0.",
         "Versions page: \"Cannot be checked\" instead of \"Up to date\" when the version list is refused or unreadable, and where it comes from.",
         "Updates page: the automatic daily check is stated, with its date. A machine that cannot check its packages is no longer called \"Up to date\".",

@@ -228,7 +228,7 @@ impl State {
         se["passkeys"] = a["passkeys"].as_array().into_iter().flatten().map(|p| json!({"id": p["id"], "label": p["label"], "created": p["created"]})).collect();
         let lang = if a["lang"] == "en" { "en" } else { "fr" };
         se["lang"] = json!(lang);
-        self.d["state"] = json!({"setup": !self.account.ready(), "code": CODE, "lang": lang, "reset": false, "terminal": true});
+        self.d["state"] = json!({"setup": !self.account.ready(), "code": CODE, "lang": lang, "reset": null, "terminal": true});
     }
 
     /// Les machines connaissent déjà les clés, comme après un enrôlement.

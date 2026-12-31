@@ -42,6 +42,7 @@ const HELP: &str = "infra-dash — dashboard d'infra
   backup                 écrit une sauvegarde chiffrée maintenant
   restore FICHIER        restaure dans un dossier de données vide (clé lue sur l'entrée standard)
   admin reset-login      passkey ou codes à 6 chiffres perdus : affiche un code valable 15 minutes
+  admin reset-password   mot de passe oublié : affiche un code valable 15 minutes
   audit verify           vérifie la chaîne du journal d'audit
   site-cert [NOM]        certificat du site par un nom interne, créé ou renouvelé (root, lancé par systemd)
   device [windows|linux] empreintes à comparer, ou commande à coller, pour ajouter un appareil
@@ -106,15 +107,17 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             println!("Restauré dans {}.", cfg.data.display());
             Ok(())
         }
-        ("admin", "reset-login") => {
+        ("admin", what @ ("reset-login" | "reset-password")) => {
             let cfg = Settings::from_env()?;
             let d = db::Db::open(&cfg.data.join("db.sqlite"))?;
             if d.setting("origin").is_none() {
                 return Err("dashboard pas encore installé".into());
             }
             let c = token();
-            d.set("reset", &json!({"hash": auth::hash(&c), "exp": now() + 900}))?;
-            println!("Code (15 minutes) : {c}\nOuvre le dashboard, puis « Passkey perdue » ou « Codes perdus ».");
+            let what = what.trim_start_matches("reset-");
+            d.set("reset", &json!({"hash": auth::hash(&c), "exp": now() + 900, "what": what}))?;
+            let link = if what == "password" { "« Mot de passe oublié »" } else { "« Passkey perdue » ou « Codes perdus »" };
+            println!("Code (15 minutes) : {c}\nRecharge le dashboard, puis clique {link}.");
             Ok(())
         }
         // Pour install.sh, sur une copie de la base.
