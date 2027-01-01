@@ -1,0 +1,8 @@
+[Unit]
+Description=infra-agent : Docker vient d'être installé
+
+[Path]
+PathExists=/run/docker.sock
+
+[Install]
+WantedBy=multi-user.target

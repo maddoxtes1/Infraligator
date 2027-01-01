@@ -132,9 +132,12 @@ Personne pour le moment. Le premier nom sera ajouté ici.
 | Debian 13, Ubuntu 24.04 | Supportés et essayés dans un labo. Tests de sécurité pas terminés |
 | Unraid 7.4 | Supporté. Lecture et mise à jour de l'agent essayées sur un vrai Unraid. Mise à jour des dockers pas encore essayée dessus |
 | Raspberry Pi et autres ARM 64 bits | Le programme existe, mais il n'a pas été essayé |
-| Fedora, Arch, Alpine et autres Linux | Pas encore essayés. Mises à jour du système et redémarrage pas supportés |
+| Rocky Linux 10, Arch | Ajout, lecture et redémarrage essayés dans des conteneurs avec systemd, pas encore sur de vraies machines. Mises à jour du système pas montrées |
+| Fedora, AlmaLinux, RHEL, openSUSE | Même code que Rocky et Arch, pas encore essayés. Terminal et SELinux pas essayés |
+| Alpine et autres Linux sans systemd | L'agent doit être lancé à la main. Pas essayés |
 | Windows, Windows Server | Pas supportés |
-| TrueNAS, OpenMediaVault, Synology | Pas supportés |
+| OpenMediaVault | Proposé comme une Debian, pas encore essayé |
+| TrueNAS, Synology | Pas supportés. Sur TrueNAS, l'agent refuse de s'installer |
 
 Je veux en ajouter avec le temps. Je ne promets pas de date.
 

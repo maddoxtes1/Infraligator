@@ -85,7 +85,7 @@ pub fn same_dir(c: &Value, dir: &Path) -> bool {
     c["working_dir"].as_str().is_some_and(|w| Path::new(w) == dir || dir.canonicalize().is_ok_and(|d| Path::new(w).canonicalize().is_ok_and(|w| w == d)))
 }
 
-fn installed() -> bool {
+pub fn installed() -> bool {
     ["/usr/bin/docker", "/usr/local/bin/docker"].iter().any(|p| Path::new(p).exists())
 }
 

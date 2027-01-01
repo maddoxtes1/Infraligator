@@ -92,6 +92,12 @@ Pour remplir les cases d'un docker, l'agent peut montrer les dossiers d'Unraid.
 - **Il est refusé si le docker peut commander la machine** : docker privilégié, accès à Docker lui-même, à un dossier du système, aux processus de la machine ou à un appareil sensible. Cette liste ne peut pas tout prévoir.
 - **Il se ferme** après 15 minutes sans rien taper, et après 2 heures au plus. Le journal garde l'ouverture et la fermeture, jamais ce qui est tapé.
 
+## Docker sur une machine Linux
+
+- **Docker n'est installé que si tu coches la case**, avec les paquets signés de ta distribution. Aucun dépôt n'est ajouté et aucun script d'Internet n'est lancé. Si la distribution ne le fournit pas, la machine se relie sans lui.
+- **Parler à Docker, c'est presque être root.** Le service réseau de l'agent rejoint le groupe de Docker pour lire les conteneurs. S'il était piraté, il pourrait donc prendre la machine. C'était déjà vrai quand Docker était là avant l'agent.
+- **Docker installé plus tard est vu tout seul** : un petit service root ajoute alors ce groupe au service réseau, et rien d'autre. Pour l'empêcher : `systemctl disable --now infra-agent-docker.path`. Un service réseau changé à la main n'est pas touché.
+
 ## Terminal d'Unraid
 
 - **Il est fermé au départ.** On le permet seulement dans la page du plugin, sur Unraid, jamais à distance.

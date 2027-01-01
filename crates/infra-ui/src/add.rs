@@ -6,10 +6,113 @@ use crate::editor::slug;
 use crate::js;
 use crate::parts::arr;
 use crate::text::{explain, t, word};
-use crate::widgets::{Text, button, check, field, free, open_modal, select, sleep, x_head};
+use crate::widgets::{Text, button, check, field, free, open_modal, sleep, x_head};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
+
+/// Un système proposé. Entre Linux, le nom ne sert qu'à se retrouver : l'agent
+/// regarde lui-même ce que la machine a.
+struct Os {
+    choice: &'static str,
+    image: &'static str,
+    name: &'static str,
+    /// Type pour l'agent. Vide : rien à installer, il se relie par son API.
+    mode: &'static str,
+    folder: &'static str,
+}
+
+fn systems() -> [Os; 11] {
+    let os = |choice, image, name, mode, folder| Os { choice, image, name, mode, folder };
+    [
+        os("debian", "l:debian-linux", "Debian", "debian", "linux"),
+        os("ubuntu", "l:ubuntu-linux", "Ubuntu", "debian", "linux"),
+        os("fedora", "l:fedora", "Fedora", "linux", "linux"),
+        os("rhel", "l:rocky-linux", "Rocky Linux, AlmaLinux, RHEL", "linux", "linux"),
+        os("arch", "l:arch-linux", "Arch Linux", "linux", "linux"),
+        os("suse", "g:server", "openSUSE", "linux", "linux"),
+        os("other", "l:linux", t("Autre Linux", "Other Linux"), "other", "linux"),
+        os("unraid", "l:unraid", "Unraid", "unraid", "nas"),
+        os("omv", "g:server", "OpenMediaVault", "debian", "nas"),
+        os("opnsense", "l:opnsense", "OPNsense", "", "wall"),
+        os("proxmox-api", "l:proxmox", "Proxmox", "", "virt"),
+    ]
+}
+
+/// Les dossiers du menu : (nom court, image, titre).
+fn folders() -> [(&'static str, &'static str, &'static str); 5] {
+    [
+        ("linux", "l:linux", "Linux"),
+        ("windows", "l:windows-11", "Windows"),
+        ("nas", "g:disk", "NAS"),
+        ("wall", "g:shield", t("Pare-feu", "Firewall")),
+        ("virt", "g:layers", t("Virtualisation", "Virtualization")),
+    ]
+}
+
+/// Pas encore possibles : montrés, mais rien à cliquer.
+const LATER: [(&str, &str, &str); 3] =
+    [("Windows 11", "l:windows-11", "windows"), ("Windows Server", "l:windows-11", "windows"), ("TrueNAS", "l:truenas", "nas")];
+
+/// Bouton « + Ajouter » de la page Machines : un dossier par sorte de système, un
+/// seul ouvert à la fois. Une catégorie n'est pas une machine : elle reste à part.
+pub fn menu(a: App, category: fn(App)) -> AnyView {
+    let (open, folder) = (RwSignal::new(false), RwSignal::new(""));
+    let pic = move |i: &str| crate::images::icon(a, String::new(), i.to_owned());
+    let item = move |k: &'static str, img: &str, name: &'static str, hint: &'static str| {
+        let go = move |_| {
+            open.set(false);
+            match k {
+                "proxmox-api" => crate::pages::edit_instance(a, None, "proxmox"),
+                "opnsense" => crate::pages::edit_instance(a, None, k),
+                _ => machine(a, k, None),
+            }
+        };
+        view! { <button type="button" data-k=k on:click=go>{pic(img)}<span class="grow"><b>{name}</b>{(!hint.is_empty()).then(|| view! { <span class="muted small">{hint}</span> })}</span></button> }.into_any()
+    };
+    let inside = move |f: &'static str| {
+        let hint = |o: &Os| if o.mode.is_empty() { t("Par son API, avec une clé en lecture seule", "Through its API, with a read-only key") } else { "" };
+        let mut l: Vec<AnyView> = systems().iter().filter(|o| o.folder == f).map(|o| item(o.choice, o.image, o.name, hint(o))).collect();
+        let later = LATER.iter().filter(|x| x.2 == f).map(|(n, img, _)| view! { <div class="later">{pic(img)}<span class="grow"><b>{*n}</b><span class="muted small">{t("Pas encore possible", "Not possible yet")}</span></span></div> });
+        l.extend(later.map(IntoAny::into_any));
+        l
+    };
+    let names = |f: &str| {
+        let own: Vec<&str> = systems().iter().filter(|o| o.folder == f).map(|o| o.name).collect();
+        match own.len() {
+            0 => t("Pas encore possible", "Not possible yet").to_owned(),
+            1..=3 => own.join(", "),
+            _ => format!("{}…", own[..3].join(", ")),
+        }
+    };
+    view! {
+        <button type="button" class="primary" aria-expanded=move || open.get().to_string() on:click=move |_| { folder.set(""); open.update(|o| *o = !*o) }>{t("+ Ajouter", "+ Add")}</button>
+        {move || open.get().then(|| view! { <div class="behind" on:click=move |_| open.set(false)></div><div class="pop kinds folders">
+            {folders().map(|(f, img, n)| view! {
+                <button type="button" class="dir" data-f=f aria-expanded=move || (folder.get() == f).to_string() on:click=move |_| folder.update(|x| *x = if *x == f { "" } else { f })>
+                    {pic(img)}<span class="grow"><b>{n}</b><span class="muted small">{names(f)}</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+                {move || (folder.get() == f).then(|| view! { <div class="in-dir">{inside(f)}</div> })}
+            }).collect_view()}
+            <hr />
+            <button type="button" on:click=move |_| { open.set(false); category(a) }>{pic("g:folder")}<span class="grow"><b>{t("Une catégorie", "A category")}</b><span class="muted small">{t("Pour ranger tes machines", "To arrange your machines")}</span></span></button>
+        </div> })}
+    }
+    .into_any()
+}
+
+/// Le type que l'agent connaît. « proxmox » est déjà un type.
+fn mode_of(choice: &str) -> &'static str {
+    systems().iter().find(|s| s.choice == choice).map_or("proxmox", |s| s.mode)
+}
+
+fn plain_linux(choice: &str) -> bool {
+    ["debian", "linux", "other"].contains(&mode_of(choice))
+}
+
+/// Rocky, AlmaLinux et RHEL n'ont pas Docker dans leurs paquets.
+fn offers_docker(choice: &str) -> bool {
+    plain_linux(choice) && choice != "rhel"
+}
 
 // --- machine -----------------------------------------------------------------
 
@@ -23,6 +126,8 @@ struct New {
     again: RwSignal<bool>,
     /// SSH préparé par la même commande, et avec quel compte.
     ssh: RwSignal<bool>,
+    /// Docker installé par la même commande, s'il manque.
+    docker: RwSignal<bool>,
     who: Text,
     /// VM Proxmox choisie : (instance, numéro, nom).
     vm: RwSignal<Option<(i64, i64, String)>>,
@@ -38,7 +143,7 @@ struct New {
     plug: RwSignal<(String, Option<String>)>,
 }
 
-/// `kind` : `new`, `pve`, ou le type choisi (`debian`, `unraid`, `other`). `vm` : VM Proxmox déjà choisie.
+/// `kind` : le système choisi (voir `systems`). `vm` : VM Proxmox déjà choisie.
 pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
     free(|| {
         let s = |v: &str| RwSignal::new(v.to_owned());
@@ -46,10 +151,11 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             id: s(""),
             name: s(""),
             addr: s(""),
-            mode: s(if ["unraid", "other"].contains(&kind) { kind } else { "debian" }),
+            mode: s(if systems().iter().any(|x| x.choice == kind) { kind } else { "debian" }),
             port: s("8130"),
             again: RwSignal::new(false),
             ssh: RwSignal::new(false),
+            docker: RwSignal::new(false),
             who: RwSignal::new("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(None),
@@ -59,7 +165,8 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             seen: RwSignal::new("absent"),
             plug: RwSignal::new(Default::default()),
         };
-        let kind = RwSignal::new(if kind == "pve" { "pve" } else { "new" });
+        // Choisir une VM remplit le nom et l'adresse : inutile sans Proxmox relié.
+        let (from, any) = (RwSignal::new(false), a.view.with_untracked(|v| arr(&v["integrations"]).any(|i| i["type"] == "proxmox")) && vm.is_none());
         if let Some((i, g)) = vm {
             choose(n, i, &g);
         }
@@ -73,9 +180,9 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
         });
         open_modal(a, move || {
             view! {
-                <div class="tpl-head">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
-                <div class="tabs">{[("new", t("Par son adresse", "By its address")), ("pve", t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || kind.get() == k on:click=move |_| kind.set(k)>{n}</button> }).collect_view()}</div>
-                {move || if kind.get() == "pve" && n.cmd.with(Option::is_none) { guests(a).into_any() } else { steps(a, n).into_any() }}
+                <div class="tpl-head one-col">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
+                {move || (any && n.cmd.with(Option::is_none)).then(|| view! { <div class="tabs">{[(false, t("Par son adresse", "By its address")), (true, t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || from.get() == k on:click=move |_| from.set(k)>{n}</button> }).collect_view()}</div> })}
+                {move || if from.get() { guests(a, n, from).into_any() } else { steps(a, n).into_any() }}
             }
         });
     });
@@ -100,6 +207,7 @@ pub fn on_proxmox(a: App, i: &Value) {
             port: s(known("port").unwrap_or_else(|| "8130".into())),
             again: RwSignal::new(old.is_some()),
             ssh: RwSignal::new(false),
+            docker: RwSignal::new(false),
             who: s("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(i["id"].as_i64()),
@@ -111,7 +219,7 @@ pub fn on_proxmox(a: App, i: &Value) {
         };
         open_modal(a, move || {
             view! {
-                <div class="tpl-head">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
+                <div class="tpl-head one-col">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
                 <p class="note">{t("Il lit seulement la charge, la mémoire et les disques de ce serveur. Aucune action ni aucun terminal n'est possible par lui, même si le dashboard est piraté.", "It only reads this server's load, memory and disks. No action and no terminal is possible through it, even if the dashboard is hacked.")}</p>
                 {steps(a, n)}
             }
@@ -127,9 +235,21 @@ fn kind_of(g: &Value) -> &'static str {
         "opnsense"
     } else if has(&["unraid"]) {
         "unraid"
-    } else if has(&["alpine", "fedora", "centos", "archlinux", "opensuse", "gentoo", "nixos"]) {
+    } else if has(&["openmediavault", "omv"]) {
+        "omv"
+    } else if has(&["fedora"]) {
+        "fedora"
+    } else if has(&["centos", "rocky", "almalinux", "rhel"]) {
+        "rhel"
+    } else if has(&["archlinux"]) {
+        "arch"
+    } else if has(&["opensuse"]) {
+        "suse"
+    } else if has(&["alpine", "gentoo", "nixos"]) {
         "other"
-    } else if has(&["debian", "ubuntu"]) {
+    } else if has(&["ubuntu"]) {
+        "ubuntu"
+    } else if has(&["debian"]) {
         "debian"
     } else {
         ""
@@ -138,23 +258,27 @@ fn kind_of(g: &Value) -> &'static str {
 
 /// Relier une VM que Proxmox connaît déjà : son type choisit la suite.
 pub fn relate(a: App, i: i64, g: Value) {
-    let kinds = [
-        ("debian", "l:debian-linux", t("Debian ou Ubuntu", "Debian or Ubuntu"), t("Une commande à lancer sur la machine", "One command to run on the machine")),
-        ("unraid", "l:unraid", "Unraid", t("Une commande à lancer dans son terminal", "One command to run in its terminal")),
-        ("opnsense", "l:opnsense", "OPNsense", t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key")),
-        ("other", "", t("Autre Linux", "Other Linux"), t("Une commande à lancer sur la machine", "One command to run on the machine")),
-    ];
+    // Un Proxmox dans une VM se relie comme un autre : par la page Machines.
+    let kinds = systems().into_iter().filter(|s| s.choice != "proxmox-api").map(|Os { choice: k, image: img, name: n, .. }| {
+        let how = match k {
+            "unraid" => t("Une commande à lancer dans son terminal", "One command to run in its terminal"),
+            "opnsense" => t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key"),
+            _ => t("Une commande à lancer sur la machine", "One command to run on the machine"),
+        };
+        (k, img, n, how)
+    });
+    let kinds: Vec<_> = kinds.collect();
     let likely = kind_of(&g);
     open_modal(a, move || {
         let g = g.clone();
         view! {
             {x_head(format!("{} {}", t("Relier", "Connect"), text_of(&g["name"])), move || a.close())}
             <p class="muted">{t("Qu'est-ce qui tourne dessus ?", "What runs on it?")}</p>
-            <div class="grid shelf" id="kinds">{kinds.map(|(k, img, n, h)| { let g = g.clone(); view! {
+            <div class="grid shelf" id="kinds">{kinds.clone().into_iter().map(|(k, img, n, h)| { let g = g.clone(); view! {
                 <button type="button" class="part-of pick-kind" class:primary=k == likely data-k=k on:click=move |_| match k {
                     "opnsense" => crate::pages::wall_from(a, i, &g),
                     k => machine(a, k, Some((i, g.clone()))),
-                }>{crate::images::icon(a, String::new(), if img.is_empty() { crate::images::drawn("server") } else { img.into() })}<span class="grow"><b>{n}</b>{(k == likely).then(|| view! { <span class="small">{t(" · sans doute", " · probably")}</span> })}<br /><span class="small">{h}</span></span></button> } }).collect_view()}</div>
+                }>{crate::images::icon(a, String::new(), img.into())}<span class="grow"><b>{n}</b>{(k == likely).then(|| view! { <span class="small">{t(" · sans doute", " · probably")}</span> })}<br /><span class="small">{h}</span></span></button> } }).collect_view()}</div>
         }
     });
 }
@@ -168,7 +292,7 @@ fn choose(n: New, i: i64, g: &Value) {
 }
 
 /// Les VM que le dashboard voit chez Proxmox et ne suit pas encore.
-fn guests(a: App) -> impl IntoView {
+fn guests(a: App, n: New, from: RwSignal<bool>) -> impl IntoView {
     let (l, any) = a.view.with_untracked(|v| {
         let ours: Vec<String> = arr(&v["machines"]).chain(arr(&v["integrations"])).filter_map(|m| m["at"].as_str().map(str::to_owned)).collect();
         let pve: Vec<&Value> = arr(&v["integrations"]).filter(|i| i["type"] == "proxmox").collect();
@@ -189,7 +313,14 @@ fn guests(a: App) -> impl IntoView {
             let label = name.clone();
             view! { <div class="part-of card-of"><div class="strong">{name.clone()}</div>
                 <p class="small muted">{format!("{} {vm} · {} · {}", if g["type"] == "lxc" { "LXC" } else { "VM" }, text_of(&g["node"]), word(&text_of(&g["status"])))}{(!ip.is_empty()).then(|| format!(" · {ip}"))}</p>
-                <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| relate(a, i, g.clone())>{t("Choisir", "Pick")}</button></div></div> }
+                <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| {
+                    // Un pare-feu n'a pas d'agent : il a son propre chemin.
+                    if kind_of(&g) == "opnsense" {
+                        return crate::pages::wall_from(a, i, &g);
+                    }
+                    choose(n, i, &g);
+                    from.set(false);
+                }>{t("Choisir", "Pick")}</button></div></div> }
         }).collect_view()}</div>
     }
 }
@@ -201,30 +332,43 @@ fn steps(a: App, n: New) -> impl IntoView {
             a.say(t("Copié", "Copied"));
         });
     };
+    let at = Memo::new(move |_| if n.code.with(Option::is_some) { 3 } else { 1 + u8::from(n.cmd.with(Option::is_some)) });
+    let stages = [t("La machine", "The machine"), t("La commande", "The command"), t("Les deux codes", "The two codes")];
     view! {
-        <div class="tpl even"><div class="side-by"><h3>{t("1. La machine", "1. The machine")}</h3>
-            {move || n.vm.get().map(|v| view! { <p class="note">"Proxmox : "<b>{format!("{} {}", v.1, v.2)}</b></p> })}
-            <fieldset disabled=move || n.cmd.with(Option::is_some)>
-            {field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
-            {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}
+        <ol class="stages">{(1u8..).zip(stages).map(|(i, name)| view! { <li class:done=move || { at.get() > i } aria-current=move || (at.get() == i).then_some("step")><span>{move || if at.get() > i { "✓".to_owned() } else { i.to_string() }}</span>{name}</li> }).collect_view()}</ol>
+        {move || (at.get() == 1).then(|| view! {
+            {move || systems().into_iter().find(|s| s.choice == n.mode.get()).map(|s| view! { <p class="which">{crate::images::icon(a, String::new(), s.image.into())}<b>{s.name}</b>{n.vm.get().map(|v| view! { <span class="muted small">{format!("Proxmox : {} {}", v.1, v.2)}</span> })}</p> })}
+            <div class="two">{field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
+                {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}</div>
             <p class="small muted">{t("Celle que le serveur du dashboard peut joindre.", "The one the dashboard's server can reach.")}</p>
-            {n.pve.get_untracked().is_none().then(|| select("Type", n.mode, vec![("debian".into(), t("Linux avec Docker (Debian)", "Linux with Docker (Debian)").into()), ("unraid".into(), "Unraid".into()), ("other".into(), t("Autre Linux", "Other Linux").into())]))}
-            {move || ["debian", "other"].contains(&n.mode.get().as_str()).then(|| view! {
+            {move || (mode_of(&n.mode.get()) == "linux").then(|| view! { <p class="small muted">{t("Son pare-feu est souvent fermé au départ : ouvre le port de l'agent, pour l'adresse du dashboard seulement. Les mises à jour du système ne sont pas encore montrées.", "Its firewall is often closed at first: open the agent's port, for the dashboard's address only. System updates are not shown yet.")}</p> })}
+            {move || plain_linux(&n.mode.get()).then(|| view! {
                 {check(t("Installer aussi SSH, pour le terminal du dashboard", "Also install SSH, for the dashboard's terminal"), n.ssh)}
                 {move || n.ssh.get().then(|| view! {
                     {field(t("Compte du terminal", "Terminal account"), n.who, "text", "infra")}
                     <p class="small muted">{t("Le compte est créé s'il n'existe pas, et le serveur SSH installé s'il manque (il faut alors Internet). Aucun mot de passe n'est accepté : seul le dashboard y entre, avec ta clé à chaque fois. « su - » y demande ensuite le mot de passe root.", "The account is created if it does not exist, and the SSH server installed if missing (this needs the Internet). No password is accepted: only the dashboard gets in, with your key each time. \"su -\" then asks for the root password.")}</p>
                 })}
             })}
+            {move || offers_docker(&n.mode.get()).then(|| view! {
+                {check(t("Installer aussi Docker, s'il n'y est pas", "Also install Docker, if it is not there"), n.docker)}
+                {move || n.docker.get().then(|| view! { <p class="small muted">{t("Avec les paquets signés de ton système, sans rien ajouter d'autre. Il faut Internet sur la machine, et quelques minutes. S'il y est déjà, rien n'est touché.", "With your system's own signed packages, adding nothing else. The machine needs the Internet, and a few minutes. If it is already there, nothing is touched.")}</p> })}
+            })}
             <details><summary>{t("Options avancées", "Advanced options")}</summary>
+            {n.pve.get_untracked().is_none().then(|| {
+                // Sans type, il se relie par son API : le menu y mène tout droit.
+                let of = move |f: &str| systems().into_iter().filter(|s| s.folder == f && !s.mode.is_empty()).collect::<Vec<_>>();
+                view! { <label class="field"><span>{t("Système", "System")}</span><select prop:value=n.mode on:change:target=move |e| n.mode.set(e.target().value())>
+                    {folders().into_iter().filter(|f| !of(f.0).is_empty()).map(|f| view! { <optgroup label=f.2>{of(f.0).into_iter().map(|s| view! { <option value=s.choice selected=move || n.mode.get_untracked() == s.choice>{s.name}</option> }).collect_view()}</optgroup> }).collect_view()}
+                </select></label> }
+            })}
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
-            </fieldset>
-            {move || n.cmd.with(Option::is_none).then(|| button(t("Créer la commande", "Create the command"), "primary", move || create(a, n)))}
-        </div><div>
-            <section class="part-of"><h3>{t("2. Une seule commande à lancer sur la machine", "2. A single command to run on the machine")}</h3>
+            <div class="tpl-foot row between"><button type="button" on:click=move |_| a.close()>{t("Annuler", "Cancel")}</button>{button(t("Créer la commande", "Create the command"), "primary", move || create(a, n))}</div>
+        })}
+        {move || (at.get() == 2).then(|| view! {
+            <section class="stage"><h3>{t("Lance cette commande sur la machine", "Run this command on the machine")}</h3>
             {move || match n.cmd.get() {
-                None => view! { <p class="muted small">{t("Elle reçoit l'agent du dashboard, vérifie son empreinte, l'installe et le relie. La machine n'a pas besoin d'Internet.", "It gets the agent from the dashboard, checks its fingerprint, installs it and connects it. The machine does not need the Internet.")}</p> }.into_any(),
+                None => ().into_any(),
                 Some((net, one, plain)) => { let c = net.clone().or(one.clone()).unwrap_or_else(|| plain.clone()); let near = one.clone().filter(|_| net.is_some()); let (c2, p2) = (c.clone(), plain.clone()); view! {
                     <pre id="enroll">{c}</pre>
                     <div class="row between"><span class="muted small">{t("Colle-la telle quelle, sans ajouter « sudo » : elle le demande seule si tu n'es pas root. Elle marche une seule fois, pendant 15 minutes.", "Paste it as is, without adding \"sudo\": it asks by itself if you are not root. It works once, for 15 minutes.")}</span><button type="button" on:click=move |_| copy(c2.clone())>{t("Copier", "Copy")}</button></div>
@@ -242,16 +386,16 @@ fn steps(a: App, n: New) -> impl IntoView {
                     {move || n.err.get().map(|e| view! { <p class="note bad">{e}</p>{button(t("Réessayer", "Try again"), "", move || async move { n.err.set(None); watch(a, n); Ok(()) })} })}
                 }.into_any() }
             }}</section>
-            <section class="part-of"><h3>{t("3. Compare les deux codes", "3. Compare the two codes")}</h3>
-            {move || n.code.get().map_or_else(|| view! { <p class="muted small">{t("Ils apparaissent tout seuls, ici et sur la machine.", "They show up by themselves, here and on the machine.")}</p> }.into_any(), |c| view! {
+        })}
+        {move || n.code.get().map(|c| view! {
+            <section class="stage"><h3>{t("Compare les deux codes", "Compare the two codes")}</h3>
                 <p class="small">{t("La machine affiche aussi un code dans son terminal. S'ils sont différents, quelqu'un intercepte la connexion.", "The machine also shows a code in its terminal. If they differ, someone is intercepting the connection.")}</p>
                 <div class="code" id="pair">{c}</div>
                 <div class="row between">
                     {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; a.close(); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
                     {button(t("Ils sont identiques", "They match"), "primary", move || confirm(a, n))}
-                </div> }.into_any())}</section>
-        </div></div>
-        <div class="tpl-foot"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button></div>
+                </div></section>
+        })}
     }
 }
 
@@ -274,8 +418,9 @@ fn plugin(a: App, n: New) -> impl IntoView {
 }
 
 async fn create(a: App, n: New) -> Res<()> {
-    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": n.mode.get_untracked(), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked(),
-        "terminal": if n.ssh.get_untracked() && ["debian", "other"].contains(&n.mode.get_untracked().as_str()) { n.who.get_untracked().trim().to_owned() } else { String::new() }});
+    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": mode_of(&n.mode.get_untracked()), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked(),
+        "docker": n.docker.get_untracked() && offers_docker(&n.mode.get_untracked()),
+        "terminal": if n.ssh.get_untracked() && plain_linux(&n.mode.get_untracked()) { n.who.get_untracked().trim().to_owned() } else { String::new() }});
     let r = a.config("POST", "/api/machines", b).await?;
     n.plug.set((text_of(&r["code"]), r["plugin"].as_str().map(str::to_owned)));
     n.cmd.set(Some((r["online"].as_str().map(str::to_owned), r["install"].as_str().map(str::to_owned), text_of(&r["command"]))));

@@ -34,11 +34,12 @@ use std::process::ExitCode;
 
 const HELP: &str = "infra-agent — agent du dashboard d'infra
 
-  enroll --token T --ca SHA256:… --listen IP:8130 --from IP [--mode debian|unraid|proxmox|other] [--force]
+  enroll --token T --ca SHA256:… --listen IP:8130 --from IP [--mode debian|linux|unraid|proxmox|other] [--force]
                        relie cette machine au dashboard (root)
   join CODE [--port N] [--force]
                        pareil, avec le code affiché par le dashboard (root)
                        (jeton et code acceptés aussi par INFRA_TOKEN et INFRA_CODE)
+                       (--docker avec l'un ou l'autre : installe aussi Docker, s'il manque)
   signers show         empreintes des clés autorisées à signer
   signers reset        oublie toutes les clés (root) ; il faut ensuite réenrôler
   sshd-setup USER      active le terminal web pour USER (root) ; --create : le crée,
@@ -47,7 +48,7 @@ const HELP: &str = "infra-agent — agent du dashboard d'infra
   audit verify         vérifie la chaîne du journal d'audit
   install | uninstall  installe ou retire le service (root)
   plugin …             page et boutons du plugin Unraid
-  run | actions | apt-refresh | keys USER FP   (lancés par systemd et sshd)
+  run | actions | apt-refresh | docker-join | keys USER FP   (lancés par systemd et sshd)
   version
 
   --config CHEMIN      défaut : /etc/infra-agent/config.json
@@ -91,6 +92,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
     let mode = match cli.opt("--mode") {
         None => install::detect(),
         Some("debian") => Mode::Debian,
+        Some("linux") => Mode::Linux,
         Some("unraid") => Mode::Unraid,
         Some("other") => Mode::Other,
         Some("proxmox") => Mode::Proxmox,
@@ -112,6 +114,10 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
             root()?;
             privileged::apt_refresh(&Config::load(&path)?).await
         }
+        ("docker-join", _) => {
+            root()?;
+            install::docker_join(Config::load(&path)?.mode).await
+        }
         ("keys", user) => {
             if let Some(k) = sshkeys::take(&Config::load(&path)?, user, cli.arg(2)) {
                 println!("{k}");
@@ -123,6 +129,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
             if system {
                 root()?;
             }
+            let mode = if system { install::settle(mode, install::detect()) } else { mode };
             enroll::run(enroll::Args {
                 token: cli.secret("--token", "INFRA_TOKEN").ok_or("--token manquant")?,
                 ca: cli.need("--ca")?.into(),
@@ -131,6 +138,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
                 mode,
                 etc,
                 terminal: cli.opt("--terminal").map(str::to_owned),
+                docker: cli.0.iter().any(|a| a == "--docker"),
                 force: cli.0.iter().any(|a| a == "--force"),
                 system,
             })
@@ -153,6 +161,7 @@ async fn go(cli: &Cli) -> Result<(), BoxError> {
                 mode,
                 etc,
                 terminal: cli.opt("--terminal").map(str::to_owned),
+                docker: cli.0.iter().any(|a| a == "--docker"),
                 force: cli.0.iter().any(|a| a == "--force"),
                 system: true,
             })
