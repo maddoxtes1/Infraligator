@@ -14,7 +14,7 @@ use crate::unraid::{
 };
 use crate::widgets::{act, badge, when};
 use infra_proto::layout::{Block, Click, Datum, Kind, Part, View, ports_total, spot};
-use infra_proto::state::limit;
+use infra_proto::state::{limit, main_disk};
 use leptos::prelude::*;
 use serde_json::Value;
 
@@ -987,7 +987,7 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
     }
     if !unraid {
         let limit = |k: &Value| limit(&m["thresholds"], "*disk", &text_of(&k["mount"]), &Value::Null);
-        if let Some(k) = arr(&s["disks"]).max_by(|a, b| ratio(&a["used"], &a["size"]).unwrap_or(0.0).total_cmp(&ratio(&b["used"], &b["size"]).unwrap_or(0.0))) {
+        if let Some(k) = main_disk(&s["disks"], &m["thresholds"]) {
             l.push(full("disk", t("Disque", "Disk"), &k["used"], &k["size"], bytes, format!("{at}disk:{}", text_of(&k["mount"])), limit(k)));
         }
         let rows = arr(&s["disks"])
@@ -1481,7 +1481,8 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
         .map(|m| {
             let p = m["power"].as_str().unwrap_or("wait");
             let s = if p == "on" { &m["live"]["data"]["system"] } else { &Value::Null };
-            let disk = arr(&s["disks"]).filter_map(|k| ratio(&k["used"], &k["size"])).max_by(f64::total_cmp);
+            let disk = main_disk(&s["disks"], &m["thresholds"]);
+            let over = disk.map_or(90.0, |k| limit(&m["thresholds"], "*disk", &text_of(&k["mount"]), &Value::Null));
             Row {
                 key: text_of(&m["id"]),
                 name: text_of(&m["name"]),
@@ -1496,7 +1497,7 @@ fn general(a: App, v: &Value) -> Vec<Fact> {
                 cells: vec![
                     part(s["cpu_permille"].as_f64().map(|c| c / 10.0), 95.0),
                     part(s["mem_total"].as_f64().filter(|t| *t > 0.0).zip(s["mem_available"].as_f64()).map(|(t, a)| (t - a) * 100.0 / t), 95.0),
-                    part(disk, 90.0),
+                    part(disk.and_then(|k| ratio(&k["used"], &k["size"])), over),
                     amount(s["net"].as_f64(), per),
                     opt(s["uptime"].as_i64().map(span)),
                     txt(text_of(&m["live"]["data"]["system"]["os"])),

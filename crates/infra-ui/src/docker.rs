@@ -142,10 +142,11 @@ fn recent(c: &Container) -> bool {
     !c.data["restart_policy"].is_null()
 }
 
-/// Un terminal peut s'y ouvrir : il tourne, et il ne commande pas la machine.
-/// Un agent trop ancien n'en dit rien.
+/// Un terminal peut s'y ouvrir : il tourne, il a un shell, et il ne commande pas
+/// la machine. Un agent trop ancien ne dit rien du shell : le bouton reste, et la
+/// fenêtre l'explique.
 fn shell_ok(c: &Container) -> bool {
-    c.host == "on" && c.running && c.writable && c.data["move"].is_null() && c.data["powers"].as_array().is_some_and(Vec::is_empty)
+    c.host == "on" && c.running && c.writable && c.data["move"].is_null() && c.data["shell"] != false && c.data["powers"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// Vu, mais arrêté.
@@ -155,6 +156,9 @@ pub fn stopped(v: &Value, machine: &str, name: &str) -> bool {
 
 /// Pourquoi pas, en clair.
 fn why_no_shell(d: &Value) -> Option<String> {
+    if d["shell"] == false {
+        return Some(crate::text::explain("no_shell"));
+    }
     let w = d["powers"].as_array()?.first()?.as_str()?.to_owned();
     let (k, x) = w.split_once(' ').unwrap_or((&w, ""));
     let what = match k {

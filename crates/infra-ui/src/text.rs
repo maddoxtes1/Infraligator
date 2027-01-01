@@ -38,12 +38,18 @@ pub fn span(s: i64) -> String {
     }
 }
 
+/// L'image n'a pas de shell. Un agent d'avant rend le message de Docker tel quel.
+pub fn no_shell(e: &str) -> bool {
+    e == "no_shell" || e.starts_with("OCI runtime exec failed") && e.contains("/bin/sh") && (e.contains("no such file") || e.contains("not found"))
+}
+
 /// Code d'erreur du serveur ou du navigateur → phrase.
 pub fn explain(e: &str) -> String {
     // Réponse d'une machine : elle a vérifié la clé elle-même.
     let e = match e.strip_prefix("signature refusée : ") {
         Some("NotGranted" | "LevelTooLow") => "key_rights",
         Some("KeyClosed" | "UnknownKey") => "key_closed",
+        _ if no_shell(e) => "no_shell",
         _ => e,
     };
     if e == "délai dépassé" {
@@ -94,8 +100,8 @@ pub fn explain(e: &str) -> String {
             "Invalid account name: lowercase letters, digits and dashes, and not root.",
         ),
         "no_shell" => t(
-            "Ce docker n'a pas de shell : aucune commande ne peut y être tapée. C'est voulu par ceux qui l'ont fait.",
-            "This container has no shell: no command can be typed in it. Its makers chose so.",
+            "Ce docker n'a pas de terminal : son image ne contient aucun shell où taper des commandes. C'est voulu par ceux qui l'ont faite, et rien n'est brisé. Ses journaux restent lisibles.",
+            "This container has no terminal: its image holds no shell to type commands in. Its makers chose so, and nothing is broken. Its logs can still be read.",
         ),
         "box_powers" => t(
             "Pas de terminal ici : ce docker peut commander toute la machine. Passe par le terminal de la machine.",
@@ -184,11 +190,62 @@ pub fn explain(e: &str) -> String {
             "La machine n'a pas prouvé qu'elle connaît le jeton : possible interception, ou mauvais jeton.",
             "The machine did not prove it knows the token: possible interception, or wrong token.",
         ),
-        "host_key_changed" => t("La clé SSH de la machine a changé : connexion refusée.", "The machine's SSH key has changed: connection refused."),
-        "ssh_refused" => t(
-            "La machine a refusé la clé à usage unique. Sa configuration sshd est-elle en place ?",
-            "The machine refused the one-time key. Is its sshd configuration in place?",
+        "host_key_changed" => t(
+            "La clé SSH de la machine a changé : connexion refusée. Si tu n'as pas réinstallé cette machine ou son serveur SSH, quelqu'un se fait peut-être passer pour elle. Sinon, retire-la et ajoute-la de nouveau.",
+            "The machine's SSH key has changed: connection refused. If you did not reinstall this machine or its SSH server, someone may be impersonating it. Otherwise, remove it and add it again.",
         ),
+        "host_key_unknown" => t(
+            "Le dashboard ne connaît pas encore la clé SSH de cette machine : connexion refusée par prudence. Attends une minute, puis reconnecte. Si ça continue, lance « infra-agent sshd-setup infra --create » sur la machine, en root.",
+            "The dashboard does not know this machine's SSH key yet: connection refused to be safe. Wait a minute, then reconnect. If it persists, run \"infra-agent sshd-setup infra --create\" on the machine, as root.",
+        ),
+        "ssh_timeout" => {
+            return format!(
+                "{} {more} {}",
+                t("Aucune réponse de", "No answer from"),
+                t(
+                    "après 10 secondes. Le plus souvent, un pare-feu bloque : il doit laisser le serveur du dashboard joindre ce port en TCP. Vérifie ensuite que le port SSH est le bon dans la config de la machine.",
+                    "after 10 seconds. Most often, a firewall is blocking: it must let the dashboard's server reach this port over TCP. Then check that the SSH port is right in the machine's config.",
+                )
+            );
+        }
+        "ssh_closed" => {
+            return format!(
+                "{more} {}",
+                t(
+                    "refuse la connexion : aucun serveur SSH n'y écoute, ou un pare-feu la rejette. Sur la machine, en root : « systemctl status ssh ». Vérifie aussi le port SSH dans la config de la machine.",
+                    "refuses the connection: no SSH server is listening there, or a firewall rejects it. On the machine, as root: \"systemctl status ssh\". Also check the SSH port in the machine's config.",
+                )
+            );
+        }
+        "ssh_unreachable" => {
+            return format!(
+                "{} {more}. {}",
+                t("Le serveur du dashboard n'a pas de chemin vers", "The dashboard's server has no route to"),
+                t("Vérifie l'adresse, le réseau et le pare-feu.", "Check the address, the network and the firewall.")
+            );
+        }
+        "ssh_silent" => {
+            return format!(
+                "{} {more} {}",
+                t("Le port", "Port"),
+                t(
+                    "est ouvert, mais aucun serveur SSH n'y répond. Vérifie le port SSH dans la config de la machine, puis « systemctl status ssh » dessus, en root.",
+                    "is open, but no SSH server answers there. Check the SSH port in the machine's config, then \"systemctl status ssh\" on it, as root.",
+                )
+            );
+        }
+        "ssh_broken" => t(
+            "La connexion SSH a été coupée avant d'être prête. Le détail est dans le journal du serveur : « journalctl -u infra-dash ».",
+            "The SSH connection was cut before it was ready. The details are in the server's log: \"journalctl -u infra-dash\".",
+        ),
+        "ssh_refused" => t(
+            "La machine répond, mais elle a refusé la clé à usage unique. Pour remettre sa configuration SSH en place, lance « infra-agent sshd-setup infra --create » dessus, en root, avec le nom du compte du terminal si ce n'est pas « infra ».",
+            "The machine answers, but it refused the one-time key. To put its SSH configuration back, run \"infra-agent sshd-setup infra --create\" on it, as root, with the terminal account's name if it is not \"infra\".",
+        ),
+        "term_idle" => t("Fermé après 15 minutes sans rien taper.", "Closed after 15 minutes without typing."),
+        "term_max" => t("Fermé : une session dure 2 heures au plus.", "Closed: a session lasts 2 hours at most."),
+        "term_logout" => t("Fermé : ta session du dashboard est terminée. Reconnecte-toi.", "Closed: your dashboard session has ended. Log in again."),
+        "term_lost" => t("La connexion avec le dashboard a été coupée.", "The connection to the dashboard was lost."),
         "ssh_disabled" => t("Aucun utilisateur SSH n'est réglé pour cette machine.", "No SSH user is set for this machine."),
         "tls_required" => t("Un mot de passe ne part jamais sans TLS.", "A password is never sent without TLS."),
         "denied" => t("Notifications refusées par le navigateur.", "Notifications are blocked by the browser."),
