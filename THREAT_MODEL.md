@@ -43,6 +43,17 @@ Le certificat racine que tu ajoutes sur tes appareils ne vaut que pour **un seul
 - **Seul root peut lire cette clé.** Le dashboard ne le peut pas.
 - **La page web ne donne jamais de commande à coller** pour ajouter le certificat, parce que ton navigateur ne peut pas encore la vérifier. Les commandes viennent du terminal du serveur.
 
+## VPN inclus
+
+Il est facultatif. C'est WireGuard, celui du système, réglé par une commande lancée en root.
+
+- **Il mène seulement au dashboard et à son DNS.** Un téléphone volé, ou un appareil qui change ses réglages, n'atteint ni les autres ports du serveur, ni le reste du réseau. Il lui faut encore le mot de passe et la passkey.
+- **Le dashboard ne peut pas ajouter un appareil.** Seul root le peut, dans le terminal du serveur. Seul root lit aussi les clés du VPN.
+- **La clé d'un appareil n'est jamais gardée sur le serveur.** Elle est affichée une fois. Qui photographie ce QR code peut entrer dans le VPN : retire l'appareil si tu as un doute, son accès est coupé tout de suite.
+- **Le port UDP ouvert ne répond pas à un inconnu.** Une faille de WireGuard dans le noyau resterait possible : garde le système à jour.
+- **Le DNS du VPN répond aussi aux autres questions de l'appareil**, avec le DNS du serveur. L'appareil peut donc connaître des noms de ton réseau, et ton DNS voit les sites qu'il cherche.
+- **Ces clés ne sont pas dans la sauvegarde du dashboard.** Sur un nouveau serveur, chaque appareil est à refaire.
+
 ## Agent sur un hôte Proxmox
 
 Il est facultatif, en plus de la clé API en lecture seule.
