@@ -48,7 +48,21 @@ Une page qui commande tous tes serveurs est aussi la première qu'un pirate voud
 
 **Le dashboard ne doit pas être accessible depuis Internet.** Pas de port ouvert vers lui sur ta box, pas de tunnel public (Cloudflare Tunnel, par exemple), pas de page joignable de l'extérieur.
 
-Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à un VPN qui arrive chez toi, comme WireGuard, puis ouvre le dashboard. Infraligator ne peut pas vérifier ça à ta place : c'est à toi de bien régler ton réseau.
+Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à un VPN qui arrive chez toi, puis ouvre le dashboard. Infraligator ne peut pas vérifier le reste de ton réseau à ta place : c'est à toi de bien le régler.
+
+### Le VPN inclus
+
+Si tu n'as pas déjà un VPN, Infraligator peut installer et régler WireGuard lui-même, avec le DNS. Sur le serveur du dashboard, en root :
+
+```
+/usr/local/bin/infra-dash vpn
+```
+
+Il demande l'adresse de ta maison, puis le nom de chaque appareil, et affiche un QR code à scanner avec l'app WireGuard. Le dashboard s'ouvre ensuite par son nom, sans toucher au fichier hosts.
+
+- **Ce qu'il te reste à faire** : rediriger un seul port de ton routeur, UDP 51820, vers ce serveur. Et si ton adresse publique change, un nom qui la suit (DDNS).
+- **Il ne mène qu'au dashboard**, pas au reste de ton réseau. Le reste de ta navigation ne passe pas par lui, sauf les questions DNS.
+- **Il faut un dashboard ouvert par un nom**, sur Debian ou Ubuntu. Dans un conteneur Proxmox, l'hôte doit avoir le module WireGuard : la commande te dit quoi taper s'il manque.
 
 ## Ce qu'il fait
 

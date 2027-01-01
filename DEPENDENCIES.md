@@ -21,6 +21,10 @@ Pour les tests seulement, hors des programmes livrés : `libfuzzer-sys`, dans l'
 
 Chaque version est publiée avec la liste de ses composants (CycloneDX).
 
+## Programmes du système
+
+`infra-dash vpn`, si on s'en sert, installe `wireguard-tools`, `nftables`, `iproute2` et `dnsmasq-base` depuis les dépôts signés de Debian ou Ubuntu. Leurs mises à jour suivent celles du système.
+
 ## Fichiers copiés dans le dépôt
 
 | Fichier | Version | SHA-256 |

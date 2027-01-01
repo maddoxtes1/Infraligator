@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
-//! QR code minimal (ISO 18004) : octets, correction L, versions 1 à 9, masque
-//! fixe. Juste de quoi montrer une clé de codes à 6 chiffres à un téléphone,
-//! sans l'envoyer à un service extérieur.
+//! QR code minimal (ISO 18004) : octets, correction L, versions 1 à 9 et 11,
+//! masque fixe. Juste de quoi montrer une clé de codes à 6 chiffres ou un réglage
+//! de VPN à un téléphone, sans l'envoyer à un service extérieur.
 
-/// (octets de données, octets de correction par bloc, nombre de blocs)
-const VERSIONS: [(usize, usize, usize); 9] =
-    [(19, 7, 1), (34, 10, 1), (55, 15, 1), (80, 20, 1), (108, 26, 1), (136, 18, 2), (156, 20, 2), (194, 24, 2), (232, 30, 2)];
+/// (version, octets de données, octets de correction par bloc, nombre de blocs).
+/// La 10 manque : ses blocs n'ont pas tous la même taille.
+const VERSIONS: [(usize, usize, usize, usize); 10] = [
+    (1, 19, 7, 1),
+    (2, 34, 10, 1),
+    (3, 55, 15, 1),
+    (4, 80, 20, 1),
+    (5, 108, 26, 1),
+    (6, 136, 18, 2),
+    (7, 156, 20, 2),
+    (8, 194, 24, 2),
+    (9, 232, 30, 2),
+    (11, 324, 20, 4),
+];
 
 fn mul(a: u8, b: u8) -> u8 {
     let mut z = 0u8;
@@ -62,11 +73,12 @@ impl Grid {
 /// Lignes du dessin (vrai = noir), sans la marge. `None` si c'est trop long.
 pub fn encode(text: &str) -> Option<Vec<Vec<bool>>> {
     let raw = text.as_bytes();
-    let v = VERSIONS.iter().position(|x| raw.len() + 2 <= x.0)? + 1;
-    let (size, ec, blocks) = VERSIONS[v - 1];
-    // Mode octets (4 bits), longueur (8 bits), données, fin, remplissage.
-    let mut data = vec![0x40 | u8::try_from(raw.len() >> 4).ok()?, u8::try_from((raw.len() & 15) << 4).ok()?];
-    for b in raw {
+    // La longueur tient sur 8 bits jusqu'à la version 9, sur 16 ensuite.
+    let &(v, size, ec, blocks) = VERSIONS.iter().find(|x| raw.len() + if x.0 < 10 { 2 } else { 3 } <= x.1)?;
+    let len = u16::try_from(raw.len()).ok()?.to_be_bytes();
+    // Mode octets (4 bits), longueur, données, fin, remplissage.
+    let mut data = vec![0x40];
+    for b in len[usize::from(v < 10)..].iter().chain(raw) {
         *data.last_mut()? |= b >> 4;
         data.push(b << 4);
     }
@@ -163,14 +175,15 @@ mod tests {
         assert_eq!(correction(&d, 10), [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]);
         assert_eq!(encode("a").unwrap().len(), 21);
         assert_eq!(encode(&"a".repeat(230)).unwrap().len(), 53);
-        assert!(encode(&"a".repeat(231)).is_none());
+        assert_eq!(encode(&"a".repeat(231)).unwrap().len(), 61);
+        assert!(encode(&"a".repeat(322)).is_none());
     }
 
     /// Dessins relus par un vrai lecteur.
     #[test]
     #[ignore = "affiche un dessin pour un lecteur extérieur"]
     fn print() {
-        for n in [5, 30, 50, 70, 100, 130, 150, 190, 230] {
+        for n in [5, 30, 50, 70, 100, 130, 150, 190, 230, 231, 290, 321] {
             let s: String = ('!'..='z').cycle().take(n).collect();
             println!("QR {s}");
             for l in encode(&s).unwrap() {

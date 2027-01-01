@@ -24,6 +24,7 @@ mod site;
 mod templates;
 #[cfg(feature = "ssh-terminal")]
 mod terminal;
+mod vpn;
 
 use app::{App, Settings, Shared};
 use infra_common::http::{BoxError, Call, Trust, serve};
@@ -46,6 +47,8 @@ const HELP: &str = "infra-dash — dashboard d'infra
   audit verify           vérifie la chaîne du journal d'audit
   site-cert [NOM]        certificat du site par un nom interne, créé ou renouvelé (root, lancé par systemd)
   device [windows|linux] empreintes à comparer, ou commande à coller, pour ajouter un appareil
+  vpn                    installe un VPN vers ce dashboard, ajoute ou retire un appareil (root, pose ses questions)
+  vpn setup ADRESSE | add NOM | list | remove NOM | off    la même chose, sans menu
   self-update            installe le paquet signé déposé par le dashboard (root, lancé par systemd)
   version
 
@@ -147,6 +150,7 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             println!("{}", site::command(&root, on).unwrap_or_else(|| site::show(&root)));
             Ok(())
         }
+        ("vpn", what) => vpn::run(what, &args.get(2..).unwrap_or_default().join(" ")),
         ("self-update", _) => {
             println!("Version {} installée.", releases::self_update(std::path::Path::new("/var/lib/infra-dash"))?);
             Ok(())
