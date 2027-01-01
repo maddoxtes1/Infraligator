@@ -143,7 +143,7 @@ struct New {
     plug: RwSignal<(String, Option<String>)>,
 }
 
-/// `kind` : `new`, `pve`, ou le système choisi (voir `systems`). `vm` : VM Proxmox déjà choisie.
+/// `kind` : le système choisi (voir `systems`). `vm` : VM Proxmox déjà choisie.
 pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
     free(|| {
         let s = |v: &str| RwSignal::new(v.to_owned());
@@ -165,7 +165,8 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             seen: RwSignal::new("absent"),
             plug: RwSignal::new(Default::default()),
         };
-        let kind = RwSignal::new(if kind == "pve" { "pve" } else { "new" });
+        // Choisir une VM remplit le nom et l'adresse : inutile sans Proxmox relié.
+        let (from, any) = (RwSignal::new(false), a.view.with_untracked(|v| arr(&v["integrations"]).any(|i| i["type"] == "proxmox")) && vm.is_none());
         if let Some((i, g)) = vm {
             choose(n, i, &g);
         }
@@ -179,9 +180,9 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
         });
         open_modal(a, move || {
             view! {
-                <div class="tpl-head">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
-                <div class="tabs">{[("new", t("Par son adresse", "By its address")), ("pve", t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || kind.get() == k on:click=move |_| kind.set(k)>{n}</button> }).collect_view()}</div>
-                {move || if kind.get() == "pve" && n.cmd.with(Option::is_none) { guests(a).into_any() } else { steps(a, n).into_any() }}
+                <div class="tpl-head one-col">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
+                {move || (any && n.cmd.with(Option::is_none)).then(|| view! { <div class="tabs">{[(false, t("Par son adresse", "By its address")), (true, t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || from.get() == k on:click=move |_| from.set(k)>{n}</button> }).collect_view()}</div> })}
+                {move || if from.get() { guests(a, n, from).into_any() } else { steps(a, n).into_any() }}
             }
         });
     });
@@ -218,7 +219,7 @@ pub fn on_proxmox(a: App, i: &Value) {
         };
         open_modal(a, move || {
             view! {
-                <div class="tpl-head">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
+                <div class="tpl-head one-col">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
                 <p class="note">{t("Il lit seulement la charge, la mémoire et les disques de ce serveur. Aucune action ni aucun terminal n'est possible par lui, même si le dashboard est piraté.", "It only reads this server's load, memory and disks. No action and no terminal is possible through it, even if the dashboard is hacked.")}</p>
                 {steps(a, n)}
             }
@@ -291,7 +292,7 @@ fn choose(n: New, i: i64, g: &Value) {
 }
 
 /// Les VM que le dashboard voit chez Proxmox et ne suit pas encore.
-fn guests(a: App) -> impl IntoView {
+fn guests(a: App, n: New, from: RwSignal<bool>) -> impl IntoView {
     let (l, any) = a.view.with_untracked(|v| {
         let ours: Vec<String> = arr(&v["machines"]).chain(arr(&v["integrations"])).filter_map(|m| m["at"].as_str().map(str::to_owned)).collect();
         let pve: Vec<&Value> = arr(&v["integrations"]).filter(|i| i["type"] == "proxmox").collect();
@@ -312,7 +313,14 @@ fn guests(a: App) -> impl IntoView {
             let label = name.clone();
             view! { <div class="part-of card-of"><div class="strong">{name.clone()}</div>
                 <p class="small muted">{format!("{} {vm} · {} · {}", if g["type"] == "lxc" { "LXC" } else { "VM" }, text_of(&g["node"]), word(&text_of(&g["status"])))}{(!ip.is_empty()).then(|| format!(" · {ip}"))}</p>
-                <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| relate(a, i, g.clone())>{t("Choisir", "Pick")}</button></div></div> }
+                <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| {
+                    // Un pare-feu n'a pas d'agent : il a son propre chemin.
+                    if kind_of(&g) == "opnsense" {
+                        return crate::pages::wall_from(a, i, &g);
+                    }
+                    choose(n, i, &g);
+                    from.set(false);
+                }>{t("Choisir", "Pick")}</button></div></div> }
         }).collect_view()}</div>
     }
 }
@@ -324,21 +332,15 @@ fn steps(a: App, n: New) -> impl IntoView {
             a.say(t("Copié", "Copied"));
         });
     };
+    let at = Memo::new(move |_| if n.code.with(Option::is_some) { 3 } else { 1 + u8::from(n.cmd.with(Option::is_some)) });
+    let stages = [t("La machine", "The machine"), t("La commande", "The command"), t("Les deux codes", "The two codes")];
     view! {
-        <div class="tpl even"><div class="side-by"><h3>{t("1. La machine", "1. The machine")}</h3>
-            {move || n.vm.get().map(|v| view! { <p class="note">"Proxmox : "<b>{format!("{} {}", v.1, v.2)}</b></p> })}
-            <fieldset disabled=move || n.cmd.with(Option::is_some)>
-            {field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
-            {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}
+        <ol class="stages">{(1u8..).zip(stages).map(|(i, name)| view! { <li class:done=move || { at.get() > i } aria-current=move || (at.get() == i).then_some("step")><span>{move || if at.get() > i { "✓".to_owned() } else { i.to_string() }}</span>{name}</li> }).collect_view()}</ol>
+        {move || (at.get() == 1).then(|| view! {
+            {move || systems().into_iter().find(|s| s.choice == n.mode.get()).map(|s| view! { <p class="which">{crate::images::icon(a, String::new(), s.image.into())}<b>{s.name}</b>{n.vm.get().map(|v| view! { <span class="muted small">{format!("Proxmox : {} {}", v.1, v.2)}</span> })}</p> })}
+            <div class="two">{field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
+                {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}</div>
             <p class="small muted">{t("Celle que le serveur du dashboard peut joindre.", "The one the dashboard's server can reach.")}</p>
-            {n.pve.get_untracked().is_none().then(|| {
-                // Une VM déjà choisie a son propre chemin vers OPNsense.
-                let vm = n.vm.with_untracked(Option::is_some);
-                let of = move |f: &str| systems().into_iter().filter(|s| s.folder == f && (!vm || !s.mode.is_empty())).collect::<Vec<_>>();
-                view! { <label class="field"><span>{t("Système", "System")}</span><select prop:value=n.mode on:change:target=move |e| n.mode.set(e.target().value())>
-                    {folders().into_iter().filter(|f| !of(f.0).is_empty()).map(|f| view! { <optgroup label=f.2>{of(f.0).into_iter().map(|s| view! { <option value=s.choice selected=move || n.mode.get_untracked() == s.choice>{s.name}</option> }).collect_view()}</optgroup> }).collect_view()}
-                </select></label> }
-            })}
             {move || (mode_of(&n.mode.get()) == "linux").then(|| view! { <p class="small muted">{t("Son pare-feu est souvent fermé au départ : ouvre le port de l'agent, pour l'adresse du dashboard seulement. Les mises à jour du système ne sont pas encore montrées.", "Its firewall is often closed at first: open the agent's port, for the dashboard's address only. System updates are not shown yet.")}</p> })}
             {move || plain_linux(&n.mode.get()).then(|| view! {
                 {check(t("Installer aussi SSH, pour le terminal du dashboard", "Also install SSH, for the dashboard's terminal"), n.ssh)}
@@ -352,21 +354,21 @@ fn steps(a: App, n: New) -> impl IntoView {
                 {move || n.docker.get().then(|| view! { <p class="small muted">{t("Avec les paquets signés de ton système, sans rien ajouter d'autre. Il faut Internet sur la machine, et quelques minutes. S'il y est déjà, rien n'est touché.", "With your system's own signed packages, adding nothing else. The machine needs the Internet, and a few minutes. If it is already there, nothing is touched.")}</p> })}
             })}
             <details><summary>{t("Options avancées", "Advanced options")}</summary>
+            {n.pve.get_untracked().is_none().then(|| {
+                // Sans type, il se relie par son API : le menu y mène tout droit.
+                let of = move |f: &str| systems().into_iter().filter(|s| s.folder == f && !s.mode.is_empty()).collect::<Vec<_>>();
+                view! { <label class="field"><span>{t("Système", "System")}</span><select prop:value=n.mode on:change:target=move |e| n.mode.set(e.target().value())>
+                    {folders().into_iter().filter(|f| !of(f.0).is_empty()).map(|f| view! { <optgroup label=f.2>{of(f.0).into_iter().map(|s| view! { <option value=s.choice selected=move || n.mode.get_untracked() == s.choice>{s.name}</option> }).collect_view()}</optgroup> }).collect_view()}
+                </select></label> }
+            })}
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
-            </fieldset>
-            {move || n.cmd.with(Option::is_none).then(|| match n.mode.get().as_str() {
-                k @ ("proxmox-api" | "opnsense") => {
-                    let k = if k == "opnsense" { "opnsense" } else { "proxmox" };
-                    view! { <p class="note">{t("Rien à installer dessus : il se relie par son API, avec une clé en lecture seule.", "Nothing to install on it: it connects through its API, with a read-only key.")}</p>
-                        <button type="button" class="primary" on:click=move |_| crate::pages::edit_instance(a, None, k)>{t("Continuer", "Continue")}</button> }.into_any()
-                }
-                _ => button(t("Créer la commande", "Create the command"), "primary", move || create(a, n)).into_any(),
-            })}
-        </div><div>
-            <section class="part-of"><h3>{t("2. Une seule commande à lancer sur la machine", "2. A single command to run on the machine")}</h3>
+            <div class="tpl-foot row between"><button type="button" on:click=move |_| a.close()>{t("Annuler", "Cancel")}</button>{button(t("Créer la commande", "Create the command"), "primary", move || create(a, n))}</div>
+        })}
+        {move || (at.get() == 2).then(|| view! {
+            <section class="stage"><h3>{t("Lance cette commande sur la machine", "Run this command on the machine")}</h3>
             {move || match n.cmd.get() {
-                None => view! { <p class="muted small">{t("Elle reçoit l'agent du dashboard, vérifie son empreinte, l'installe et le relie. La machine n'a pas besoin d'Internet.", "It gets the agent from the dashboard, checks its fingerprint, installs it and connects it. The machine does not need the Internet.")}</p> }.into_any(),
+                None => ().into_any(),
                 Some((net, one, plain)) => { let c = net.clone().or(one.clone()).unwrap_or_else(|| plain.clone()); let near = one.clone().filter(|_| net.is_some()); let (c2, p2) = (c.clone(), plain.clone()); view! {
                     <pre id="enroll">{c}</pre>
                     <div class="row between"><span class="muted small">{t("En root. Elle marche une seule fois, pendant 15 minutes.", "As root. It works once, for 15 minutes.")}</span><button type="button" on:click=move |_| copy(c2.clone())>{t("Copier", "Copy")}</button></div>
@@ -384,16 +386,16 @@ fn steps(a: App, n: New) -> impl IntoView {
                     {move || n.err.get().map(|e| view! { <p class="note bad">{e}</p>{button(t("Réessayer", "Try again"), "", move || async move { n.err.set(None); watch(a, n); Ok(()) })} })}
                 }.into_any() }
             }}</section>
-            <section class="part-of"><h3>{t("3. Compare les deux codes", "3. Compare the two codes")}</h3>
-            {move || n.code.get().map_or_else(|| view! { <p class="muted small">{t("Ils apparaissent tout seuls, ici et sur la machine.", "They show up by themselves, here and on the machine.")}</p> }.into_any(), |c| view! {
+        })}
+        {move || n.code.get().map(|c| view! {
+            <section class="stage"><h3>{t("Compare les deux codes", "Compare the two codes")}</h3>
                 <p class="small">{t("La machine affiche aussi un code dans son terminal. S'ils sont différents, quelqu'un intercepte la connexion.", "The machine also shows a code in its terminal. If they differ, someone is intercepting the connection.")}</p>
                 <div class="code" id="pair">{c}</div>
                 <div class="row between">
                     {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; a.close(); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
                     {button(t("Ils sont identiques", "They match"), "primary", move || confirm(a, n))}
-                </div> }.into_any())}</section>
-        </div></div>
-        <div class="tpl-foot"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button></div>
+                </div></section>
+        })}
     }
 }
 
