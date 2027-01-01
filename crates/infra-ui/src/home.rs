@@ -905,12 +905,12 @@ fn add_panel(e: Edit, known: Memo<Known>, from: Memo<Vec<Source>>, root: NodeRef
             }.into_any() } else { view! {
                 <div class="kits">
                     <button type="button" class="kind blank" on:click=move |_| { e.put(|id, _| { let mut b = Block::blank(id, 0, 0, 4, 4); b.title = t("Mon bloc", "My block").into(); b }); e.data.set(true) }><b>{t("Créer un bloc vide", "Make an empty block")}</b><span class="muted small">{t("Tu y mets les données que tu veux, de n'importe quelle machine", "Put any data you want in it, from any machine")}</span></button>
-                    {move || cur.with(|c| c.as_ref().is_some_and(|c| matches!(c.sort, Sort::Unraid | Sort::Opnsense))).then(|| view! { <button type="button" class="kind" data-c="1" on:click=move |_| {
+                    {move || cur.with(|c| c.as_ref().is_some_and(|c| matches!(c.sort, Sort::Unraid | Sort::Opnsense | Sort::Truenas))).then(|| view! { <button type="button" class="kind" data-c="1" on:click=move |_| {
                         let l = known.with_untracked(|m| cur.with_untracked(|s| s.as_ref().and_then(|s| m.get(&s.id)).cloned().unwrap_or_default()));
                         let src = cur.with_untracked(|s| s.as_ref().map(|s| s.id.clone()).unwrap_or_default());
                         let have = untrack(move || e.blocks());
                         e.save(whole(&have, &src, &l));
-                    }><b>{move || if cur.with(|c| c.as_ref().is_some_and(|c| c.sort == Sort::Opnsense)) { t("Tout OPNsense", "All of OPNsense") } else { t("Tout Unraid", "All of Unraid") }}</b><span class="muted small">{t("Tous ses blocs d'un coup, à la suite des tiens", "All its blocks at once, after yours")}</span></button> })}
+                    }><b>{move || match cur.with(|c| c.as_ref().map(|c| c.sort)) { Some(Sort::Opnsense) => t("Tout OPNsense", "All of OPNsense"), Some(Sort::Truenas) => t("Tout TrueNAS", "All of TrueNAS"), _ => t("Tout Unraid", "All of Unraid") }}</b><span class="muted small">{t("Tous ses blocs d'un coup, à la suite des tiens", "All its blocks at once, after yours")}</span></button> })}
                     {move || ready.get().map(|(s, fit)| kits(s).into_iter().zip(fit).filter(|x| x.1).map(|(k, _)| { let (n, d, c) = (k.name, k.about, k.color); let k = StoredValue::new(k); view! { <button type="button" class="kind" data-c=c.to_string() on:click=move |_| k.with_value(use_kit)><b>{n}</b><span class="muted small">{d}</span></button> } }).collect_view())}
                 </div>
             }.into_any() }}

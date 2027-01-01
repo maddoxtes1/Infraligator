@@ -22,7 +22,7 @@ struct Os {
     folder: &'static str,
 }
 
-fn systems() -> [Os; 11] {
+fn systems() -> [Os; 12] {
     let os = |choice, image, name, mode, folder| Os { choice, image, name, mode, folder };
     [
         os("debian", "l:debian-linux", "Debian", "debian", "linux"),
@@ -34,6 +34,7 @@ fn systems() -> [Os; 11] {
         os("other", "l:linux", t("Autre Linux", "Other Linux"), "other", "linux"),
         os("unraid", "l:unraid", "Unraid", "unraid", "nas"),
         os("omv", "g:server", "OpenMediaVault", "debian", "nas"),
+        os("truenas", "l:truenas", "TrueNAS", "", "nas"),
         os("opnsense", "l:opnsense", "OPNsense", "", "wall"),
         os("proxmox-api", "l:proxmox", "Proxmox", "", "virt"),
     ]
@@ -51,8 +52,7 @@ fn folders() -> [(&'static str, &'static str, &'static str); 5] {
 }
 
 /// Pas encore possibles : montrés, mais rien à cliquer.
-const LATER: [(&str, &str, &str); 3] =
-    [("Windows 11", "l:windows-11", "windows"), ("Windows Server", "l:windows-11", "windows"), ("TrueNAS", "l:truenas", "nas")];
+const LATER: [(&str, &str, &str); 2] = [("Windows 11", "l:windows-11", "windows"), ("Windows Server", "l:windows-11", "windows")];
 
 /// Bouton « + Ajouter » de la page Machines : un dossier par sorte de système, un
 /// seul ouvert à la fois. Une catégorie n'est pas une machine : elle reste à part.
@@ -64,7 +64,7 @@ pub fn menu(a: App, category: fn(App)) -> AnyView {
             open.set(false);
             match k {
                 "proxmox-api" => crate::pages::edit_instance(a, None, "proxmox"),
-                "opnsense" => crate::pages::edit_instance(a, None, k),
+                "opnsense" | "truenas" => crate::pages::edit_instance(a, None, k),
                 _ => machine(a, k, None),
             }
         };
@@ -233,6 +233,8 @@ fn kind_of(g: &Value) -> &'static str {
     let has = |l: &[&str]| l.iter().any(|w| os.contains(w));
     if has(&["opnsense"]) {
         "opnsense"
+    } else if has(&["truenas", "freenas"]) {
+        "truenas"
     } else if has(&["unraid"]) {
         "unraid"
     } else if has(&["openmediavault", "omv"]) {
@@ -262,7 +264,7 @@ pub fn relate(a: App, i: i64, g: Value) {
     let kinds = systems().into_iter().filter(|s| s.choice != "proxmox-api").map(|Os { choice: k, image: img, name: n, .. }| {
         let how = match k {
             "unraid" => t("Une commande à lancer dans son terminal", "One command to run in its terminal"),
-            "opnsense" => t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key"),
+            "opnsense" | "truenas" => t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key"),
             _ => t("Une commande à lancer sur la machine", "One command to run on the machine"),
         };
         (k, img, n, how)
@@ -276,7 +278,7 @@ pub fn relate(a: App, i: i64, g: Value) {
             <p class="muted">{t("Qu'est-ce qui tourne dessus ?", "What runs on it?")}</p>
             <div class="grid shelf" id="kinds">{kinds.clone().into_iter().map(|(k, img, n, h)| { let g = g.clone(); view! {
                 <button type="button" class="part-of pick-kind" class:primary=k == likely data-k=k on:click=move |_| match k {
-                    "opnsense" => crate::pages::wall_from(a, i, &g),
+                    "opnsense" | "truenas" => crate::pages::from_vm(a, i, &g, k),
                     k => machine(a, k, Some((i, g.clone()))),
                 }>{crate::images::icon(a, String::new(), img.into())}<span class="grow"><b>{n}</b>{(k == likely).then(|| view! { <span class="small">{t(" · sans doute", " · probably")}</span> })}<br /><span class="small">{h}</span></span></button> } }).collect_view()}</div>
         }
@@ -314,9 +316,10 @@ fn guests(a: App, n: New, from: RwSignal<bool>) -> impl IntoView {
             view! { <div class="part-of card-of"><div class="strong">{name.clone()}</div>
                 <p class="small muted">{format!("{} {vm} · {} · {}", if g["type"] == "lxc" { "LXC" } else { "VM" }, text_of(&g["node"]), word(&text_of(&g["status"])))}{(!ip.is_empty()).then(|| format!(" · {ip}"))}</p>
                 <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| {
-                    // Un pare-feu n'a pas d'agent : il a son propre chemin.
-                    if kind_of(&g) == "opnsense" {
-                        return crate::pages::wall_from(a, i, &g);
+                    // Ceux-là n'ont pas d'agent : ils ont leur propre chemin.
+                    let k = kind_of(&g);
+                    if k == "opnsense" || k == "truenas" {
+                        return crate::pages::from_vm(a, i, &g, k);
                     }
                     choose(n, i, &g);
                     from.set(false);

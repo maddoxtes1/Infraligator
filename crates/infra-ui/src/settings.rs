@@ -249,9 +249,16 @@ fn calm(a: App) -> impl IntoView {
 fn pace(a: App) -> impl IntoView {
     let s = a.session.with_untracked(|s| s["settings"]["intervals"].clone());
     let every: StoredValue<Vec<(&'static str, &'static str, Text)>> = StoredValue::new(
-        [("agent", t("Machines", "Machines")), ("unraid", "Unraid"), ("proxmox", "Proxmox"), ("opnsense", "OPNsense"), ("probe", t("Sites", "Sites"))]
-            .map(|(k, l)| (k, l, RwSignal::new(text_of(&s[k]))))
-            .into(),
+        [
+            ("agent", t("Machines", "Machines")),
+            ("unraid", "Unraid"),
+            ("proxmox", "Proxmox"),
+            ("opnsense", "OPNsense"),
+            ("truenas", "TrueNAS"),
+            ("probe", t("Sites", "Sites")),
+        ]
+        .map(|(k, l)| (k, l, RwSignal::new(text_of(&s[k]))))
+        .into(),
     );
     view! {
         <details class="card"><summary>{t("Secondes entre deux relevés (15 à 600)", "Seconds between two readings (15 to 600)")}</summary>
@@ -338,10 +345,10 @@ pub fn welcome() -> impl IntoView {
                 <p>{if a.by_code() { t("Si tu oublies ta phrase secrète, il faudra passer sur la console de chaque machine. Une clé infra-sign gardée sur ton PC évite ça.", "If you forget your passphrase, you will have to visit each machine's console. An infra-sign key kept on your PC avoids that.") } else { t("Si tu perds la seule clé qui signe, il faudra passer sur la console de chaque machine. Une clé sur le téléphone et une sur le PC suffisent.", "If you lose the only signing key, you will have to visit each machine's console. One key on the phone and one on the PC is enough.") }}</p>
                 <div class="row"><button type="button" on:click=move |_| crate::keys::add(a, false)>{t("Ajouter une clé", "Add a key")}</button><button type="button" on:click=move |_| crate::keys::add(a, true)>{t("Ajouter une clé infra-sign", "Add an infra-sign key")}</button></div></div>
             {channels(a)}
-            <div class="card"><div class="row between"><h2>{t("Proxmox et OPNsense", "Proxmox and OPNsense")}</h2>{move || state(count("integrations") > 0)}</div>
+            <div class="card"><div class="row between"><h2>{t("Proxmox, OPNsense et TrueNAS", "Proxmox, OPNsense and TrueNAS")}</h2>{move || state(count("integrations") > 0)}</div>
                 <p>{t("Lus par leur API avec une clé en lecture seule. Ajoute autant d'instances que tu veux.", "Read through their API with a read-only key. Add as many instances as you like.")}</p>
                 {move || a.view.with(|v| v["integrations"].as_array().into_iter().flatten().map(|i| view! { <div class="row small">{source_badge(&i["live"])}{text_of(&i["name"])}</div> }).collect_view())}
-                <button type="button" on:click=move |_| crate::pages::edit_instance(a, None, "proxmox")>{t("Relier un Proxmox", "Connect a Proxmox")}</button>" "<button type="button" on:click=move |_| crate::pages::edit_instance(a, None, "opnsense")>{t("Relier OPNsense", "Connect OPNsense")}</button></div>
+                <button type="button" on:click=move |_| crate::pages::edit_instance(a, None, "proxmox")>{t("Relier un Proxmox", "Connect a Proxmox")}</button>" "<button type="button" on:click=move |_| crate::pages::edit_instance(a, None, "opnsense")>{t("Relier OPNsense", "Connect OPNsense")}</button>" "<button type="button" on:click=move |_| crate::pages::edit_instance(a, None, "truenas")>{t("Relier TrueNAS", "Connect TrueNAS")}</button></div>
             <div class="card"><div class="row between"><h2>{t("Une première machine", "A first machine")}</h2>{move || state(count("machines") > 0)}</div>
                 <p>{t("Installe infra-agent sur une machine Debian ou Unraid, puis ajoute-la ici.", "Install infra-agent on a Debian or Unraid machine, then add it here.")}</p>
                 <button type="button" on:click=move |_| crate::add::machine(a, "new", None)>{t("Ajouter une machine", "Add a machine")}</button></div>

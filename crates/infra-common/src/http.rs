@@ -332,9 +332,20 @@ pub async fn dial_upgrade(
 }
 
 /// Ouvre un tuyau vers un agent, en mTLS.
-pub async fn open_pipe(url: &str, trust: &Trust, mut headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
+pub async fn open_pipe(url: &str, trust: &Trust, headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
+    open(url, trust, "infra-shell", headers).await
+}
+
+/// Ouvre un WebSocket vers un service, avec la même confiance que ses autres appels.
+pub async fn open_socket(url: &str, trust: &Trust) -> Result<Upgraded, BoxError> {
+    // Cette clé ne protège rien : elle évite qu'un vieux proxy rejoue une réponse.
+    let key = format!("{}==", infra_proto::b64(&crate::util::random::<16>()));
+    open(url, trust, "websocket", vec![("sec-websocket-version", "13".into()), ("sec-websocket-key", key.replace('-', "+").replace('_', "/"))]).await
+}
+
+async fn open(url: &str, trust: &Trust, what: &str, mut headers: Vec<(&'static str, String)>) -> Result<Upgraded, BoxError> {
     // Sans ce nom, le serveur d'en face ne donne jamais la connexion.
-    headers.push(("upgrade", "infra-shell".into()));
+    headers.push(("upgrade", what.into()));
     let go = async {
         let (io, authority, path) = dial(url, trust).await?;
         dial_upgrade(io, &authority, &path, Method::GET, headers, String::new()).await

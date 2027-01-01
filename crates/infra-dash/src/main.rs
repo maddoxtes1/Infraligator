@@ -24,6 +24,7 @@ mod site;
 mod templates;
 #[cfg(feature = "ssh-terminal")]
 mod terminal;
+mod truenas;
 mod vpn;
 
 use app::{App, Settings, Shared};
@@ -316,7 +317,7 @@ async fn run(app: Shared) -> Result<(), BoxError> {
 
 /// Secondes entre deux relevés, par sorte de source. Bornées : assez souvent
 /// pour les alertes, assez peu pour ne charger personne.
-pub const INTERVALS: &[(&str, i64)] = &[("agent", 30), ("unraid", 30), ("proxmox", 30), ("opnsense", 60), ("probe", 60)];
+pub const INTERVALS: &[(&str, i64)] = &[("agent", 30), ("unraid", 30), ("proxmox", 30), ("opnsense", 60), ("truenas", 60), ("probe", 60)];
 
 pub fn intervals(app: &App) -> Value {
     let v = app.db.setting("intervals").unwrap_or_default();
@@ -344,7 +345,7 @@ async fn schedule(app: Shared) {
         let every = |k: &str| {
             every[k].as_i64().unwrap_or(60).min(if !hot || k == "probe" {
                 600
-            } else if k == "opnsense" {
+            } else if k == "opnsense" || k == "truenas" {
                 10
             } else {
                 4

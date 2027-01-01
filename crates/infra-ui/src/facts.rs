@@ -23,6 +23,7 @@ pub enum Sort {
     Proxmox,
     Unraid,
     Opnsense,
+    Truenas,
     Linux,
     /// Une VM vue seulement par Proxmox.
     Guest,
@@ -49,6 +50,7 @@ impl Source {
             Sort::Proxmox => "Proxmox",
             Sort::Unraid => "Unraid",
             Sort::Opnsense => "OPNsense",
+            Sort::Truenas => "TrueNAS",
             Sort::Linux => t("Machine", "Machine"),
             Sort::Guest => t("VM de Proxmox", "Proxmox guest"),
             Sort::Box => "Docker",
@@ -86,6 +88,14 @@ pub fn sources(v: &Value) -> Vec<Source> {
     for m in arr(&v["machines"]).filter(|m| m["state"] == "active" && m["mode"] != "proxmox") {
         let sort = if m["mode"] == "unraid" { Sort::Unraid } else { Sort::Linux };
         out.push(Source { id: format!("agent:{}", text_of(&m["id"])), sort, name: text_of(&m["name"]), on: String::new(), down: word(m) });
+    }
+    for i in arr(&v["integrations"]).filter(|i| i["type"] == "truenas" && i["active"] != 0) {
+        let down = if i["at"].is_string() {
+            word(i)
+        } else {
+            (i["live"]["ok"] != true).then(|| power_word(if i["live"]["error"].is_null() { "wait" } else { "mute" }))
+        };
+        out.push(Source { id: format!("truenas:{}", i["id"]), sort: Sort::Truenas, name: text_of(&i["name"]), on: String::new(), down });
     }
     for i in arr(&v["integrations"]).filter(|i| i["type"] == "opnsense" && i["active"] != 0) {
         out.push(Source { id: format!("opnsense:{}", i["id"]), sort: Sort::Opnsense, name: text_of(&i["name"]), on: String::new(), down: word(i) });
@@ -389,6 +399,7 @@ pub fn facts(a: App, v: &Value, src: &str) -> Vec<Fact> {
         "proxmox" => inst("proxmox").and_then(|i| Some(proxmox(v, i, arr(&i["live"]["data"]["nodes"]).find(|n| n["node"] == more)?))),
         "vm" => inst("proxmox").and_then(|i| Some(guest(i, arr(&i["live"]["data"]["guests"]).find(|g| g["vmid"].as_i64() == more.parse().ok())?))),
         "opnsense" => inst("opnsense").map(|i| opnsense(v, i)),
+        "truenas" => inst("truenas").map(truenas),
         "agent" => arr(&v["machines"]).find(|m| m["id"] == id).map(|m| agent(v, m)),
         "all" => Some(general(a, v)),
         _ => None,
@@ -765,6 +776,125 @@ fn machine_of(v: &Value, i: &Value, g: &Value) -> String {
     let mine = arr(&v["machines"]).find(|m| m["at"] == at.as_str()).map(|m| text_of(&m["id"]));
     let wall = || arr(&v["integrations"]).find(|x| x["at"] == at.as_str()).map(|x| format!("i:{}", x["id"]));
     mine.or_else(wall).unwrap_or(format!("g:{at}"))
+}
+
+/// Mot de l'état d'un pool ZFS.
+pub fn pool_word(p: &Value) -> String {
+    match p["status"].as_str() {
+        Some("ONLINE") if p["healthy"] == false || p["warning"] == true => t("À regarder", "Needs a look").into(),
+        Some("ONLINE") => t("En ligne", "Online").into(),
+        Some("DEGRADED") => t("Dégradé", "Degraded").into(),
+        Some("FAULTED" | "UNAVAIL" | "REMOVED" | "SUSPENDED") => t("En panne", "Failed").into(),
+        Some("OFFLINE") => t("Hors ligne", "Offline").into(),
+        _ => text_of(&p["status"]),
+    }
+}
+
+pub fn pool_bad(p: &Value) -> bool {
+    p["status"] != "ONLINE" || p["healthy"] == false || p["warning"] == true
+}
+
+/// Mot de l'état d'une application.
+pub fn app_word(a: &Value) -> String {
+    match a["state"].as_str() {
+        Some("RUNNING") => t("En marche", "Running").into(),
+        Some("STOPPED") => t("Arrêtée", "Stopped").into(),
+        Some("CRASHED" | "ERROR") => t("Plantée", "Crashed").into(),
+        Some("DEPLOYING") => t("Démarre…", "Starting…").into(),
+        Some("STOPPING") => t("S'arrête…", "Stopping…").into(),
+        _ => text_of(&a["state"]),
+    }
+}
+
+fn truenas(i: &Value) -> Vec<Fact> {
+    let d = &i["live"]["data"];
+    let at = format!("truenas:{}:", i["id"]);
+    let page = || Some(Go::Page(format!("/machines/i:{}", i["id"])));
+    let limits = &i["config"]["limits"];
+    let hot = infra_proto::state::limit(limits, "*temp", "", &Value::Null);
+    let row = |key: String, tone: u8, word: String, cells: Vec<Cell>, tracks: Vec<Track>| Row { name: key.clone(), key, tone, word, cells, go: page(), tracks };
+    let pools = arr(&d["pools"]).map(|p| {
+        let n = text_of(&p["name"]);
+        let over = infra_proto::state::limit(limits, "*storage", &n, &Value::Null);
+        let busy = p["scan"]["state"] == "SCANNING";
+        let scan = if busy {
+            format!(
+                "{} {:.0} %",
+                if p["scan"]["what"] == "RESILVER" { t("Reconstruction", "Resilver") } else { t("Vérification", "Scrub") },
+                p["scan"]["pct"].as_f64().unwrap_or(0.0)
+            )
+        } else {
+            String::new()
+        };
+        let cells = vec![part(ratio(&p["used"], &p["size"]), over), amount(p["used"].as_f64(), bytes), amount(p["size"].as_f64(), bytes), txt(scan)];
+        row(n.clone(), if pool_bad(p) { 2 } else { 0 }, pool_word(p), cells, vec![track(0, format!("{at}pool:{n}"), Unit::Pct)])
+    });
+    let mut l = vec![list(
+        "pools",
+        t("Pools", "Pools"),
+        &[("used", t("Rempli", "Full")), ("taken", t("Utilisé", "Used")), ("size", t("Taille", "Size")), ("scan", t("Vérification", "Scrub"))],
+        2,
+        pools.collect(),
+    )];
+    if d["cpu"].is_number() {
+        let c = serde_json::json!(d["cpu"].as_f64().map(|p| p / 100.0));
+        l.push(used_cpu(&c, &d["system"]["cores"], format!("{at}cpu")));
+    }
+    if d["memory"].is_object() {
+        l.push(full("mem", t("Mémoire", "Memory"), &d["memory"]["used"], &d["memory"]["total"], bytes, format!("{at}mem"), 95.0));
+        l.push(text("arc", t("Cache ZFS", "ZFS cache"), d["memory"]["arc"].as_f64().map(bytes).unwrap_or_default()));
+    }
+    if d["net"]["in"].is_number() {
+        l.push(net(t("Réseau", "Network"), d["net"]["in"].as_f64(), d["net"]["out"].as_f64(), &at));
+    }
+    let disks = arr(&d["disks"]).map(|k| {
+        let n = text_of(&k["name"]);
+        let too = k["temp"].as_f64().is_some_and(|t| t > hot);
+        let cells =
+            vec![amount(k["temp"].as_f64(), |t| format!("{t:.0} °C")), txt(text_of(&k["pool"])), amount(k["size"].as_f64(), bytes), txt(text_of(&k["model"]))];
+        let word = if too { t("Trop chaud", "Too hot") } else { "" };
+        row(
+            n.clone(),
+            if too { 2 } else { 0 },
+            word.into(),
+            cells,
+            if k["temp"].is_number() { vec![track(0, format!("{at}temp:{n}"), Unit::Plain)] } else { vec![] },
+        )
+    });
+    l.push(list(
+        "disks",
+        t("Disques", "Disks"),
+        &[("temp", "°C"), ("pool", "Pool"), ("size", t("Taille", "Size")), ("model", t("Modèle", "Model"))],
+        2,
+        disks.collect(),
+    ));
+    // Sans application, rien n'en parle.
+    if arr(&d["apps"]).next().is_some() {
+        let apps = arr(&d["apps"]).map(|x| {
+            let tone = match x["state"].as_str() {
+                Some("CRASHED" | "ERROR") => 2,
+                Some("STOPPED") => 1,
+                _ => 0,
+            };
+            let new = if x["update"] == true { t("Mise à jour", "Update") } else { "" };
+            row(text_of(&x["name"]), tone, app_word(x), vec![txt(text_of(&x["version"])), txt(new)], vec![])
+        });
+        l.push(list("apps", t("Applications", "Apps"), &[("version", "Version"), ("new", t("Nouveau", "New"))], 1, apps.collect()));
+    }
+    if d["alerts"].is_array() {
+        l.push(fact(
+            "bells",
+            t("Alertes de TrueNAS", "TrueNAS alerts"),
+            Val::Say { good: t("Aucune alerte", "No alerts"), bad: arr(&d["alerts"]).map(|x| text_of(&x["text"])).collect() },
+        ));
+    }
+    if d["cpu_temp"].is_number() {
+        l.push(text("hot", t("Température du processeur", "CPU temperature"), d["cpu_temp"].as_f64().map(|t| format!("{t:.0} °C")).unwrap_or_default()));
+    }
+    l.push(text("version", "Version", d["system"]["version"].as_str().map(|v| format!("TrueNAS {}", v.trim_start_matches("TrueNAS-"))).unwrap_or_default()));
+    l.push(text("updates", t("Mises à jour", "Updates"), d["update"].as_str().unwrap_or(t("Aucune", "None"))));
+    l.push(uptime(&d["system"]["uptime"]));
+    l
 }
 
 fn opnsense(v: &Value, i: &Value) -> Vec<Fact> {
@@ -2048,7 +2178,15 @@ pub fn whole(have: &[Block], src: &str, l: &[Fact]) -> Vec<Block> {
     let first = out.iter().map(|b| b.id).max().unwrap_or(0) + 1;
     let mut next = out.iter().flat_map(|b| &b.data).map(|d| d.id).max().unwrap_or(0) + 1;
     let top = out.iter().map(|b| b.y + b.h).max().unwrap_or(0);
-    for (id, k) in (first..).zip(kits(if src.starts_with("opnsense:") { Sort::Opnsense } else { Sort::Unraid }).iter().filter(|k| k.whole && k.fits(l))) {
+    for (id, k) in (first..).zip(
+        kits(match src.split(':').next() {
+            Some("opnsense") => Sort::Opnsense,
+            Some("truenas") => Sort::Truenas,
+            _ => Sort::Unraid,
+        })
+        .iter()
+        .filter(|k| k.whole && k.fits(l)),
+    ) {
         let mut b = k.block(id, next, src, l);
         next += u32::try_from(k.data.len()).unwrap_or(60);
         let (x, y) = spot(&out[have.len()..].iter().map(|b| Block { y: b.y - top, ..b.clone() }).collect::<Vec<_>>(), b.w, b.h);
@@ -2404,6 +2542,37 @@ pub fn kits(s: Sort) -> Vec<Kit> {
                     ],
                 )
             },
+        ],
+        Sort::Truenas => vec![
+            Kit {
+                whole: true,
+                cols: &[("pools", &["used", "taken", "size"])],
+                ..kit(t("Pools", "Pools"), t("L'état et le remplissage de chacun", "The state and fill of each"), 4, 2, &[("pools", Rich, 0, 0, 8, 4)])
+            },
+            Kit {
+                whole: true,
+                cols: &[("disks", &["temp", "pool", "size"])],
+                ..kit(t("Disques", "Disks"), t("La température de chacun", "The temperature of each"), 4, 3, &[("disks", List, 0, 0, 8, 6)])
+            },
+            Kit {
+                whole: true,
+                ..kit(
+                    t("Système", "System"),
+                    t("Processeur, mémoire, alertes, version", "CPU, memory, alerts, version"),
+                    4,
+                    0,
+                    &[
+                        ("cpu", Bar, 0, 0, 8, 2),
+                        ("mem", Bar, 0, 2, 8, 2),
+                        ("bells", Text, 0, 4, 8, 2),
+                        ("version", Text, 0, 6, 8, 1),
+                        ("updates", Text, 0, 7, 8, 1),
+                        ("up", Text, 0, 8, 8, 1),
+                    ],
+                )
+            },
+            Kit { whole: true, ..kit(t("Réseau", "Network"), t("Ce qui entre et sort", "What goes in and out"), 4, 1, &[("net", Chart, 0, 0, 8, 6)]) },
+            Kit { whole: true, ..kit(t("Applications", "Apps"), t("L'état de chacune", "The state of each"), 4, 4, &[("apps", List, 0, 0, 8, 6)]) },
         ],
         Sort::Linux => vec![
             kit(

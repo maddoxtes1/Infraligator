@@ -1,6 +1,6 @@
 # Infraligator
 
-**Infra + alligator.** Un dashboard à héberger chez toi, qui regroupe Proxmox, OPNsense, Unraid et tes dockers dans une seule page. Rien ne s'exécute sur tes machines sans ta signature.
+**Infra + alligator.** Un dashboard à héberger chez toi, qui regroupe Proxmox, OPNsense, Unraid, TrueNAS et tes dockers dans une seule page. Rien ne s'exécute sur tes machines sans ta signature.
 
 > [!CAUTION]
 > **Je ne recommande pas d'installer Infraligator pour le moment.** Les tests de sécurité ne sont pas terminés, et personne d'extérieur n'a encore essayé de le casser. Ce programme peut arrêter tes machines et effacer des données.
@@ -63,11 +63,12 @@ Si tu n'as pas déjà un VPN, Infraligator peut installer et régler WireGuard l
 | **Unraid** (avec l'agent) | Array, parité, santé et température de chaque disque, pools, disques non assignés, partages, comptes, réseau, conteneurs | Lecture seule au départ. Si tu l'autorises : conteneurs et vérification de parité |
 | **Proxmox** (par son API) | Nœuds, VM, conteneurs LXC, stockages, tâches | Démarrer, arrêter et redémarrer une VM, avec une deuxième clé |
 | **OPNsense** (par son API) | Passerelles, VPN, CARP, version, mémoire, disque | Rien : lecture seule. Sa VM se redémarre par Proxmox |
+| **TrueNAS** (par son API) | Pools, disques et températures, alertes de TrueNAS, applications, processeur, mémoire, réseau, mises à jour | Rien : lecture seule |
 | **Sites** | S'ils répondent, et en combien de temps | – |
 
 Il envoie aussi des **alertes** (ntfy, Discord, courriel, navigateur), garde un **journal** de chaque action sur chaque machine, et fait une **sauvegarde chiffrée** chaque nuit.
 
-**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows, TrueNAS ou Synology.
+**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows ou Synology.
 
 **Ce que ça installe** : un service `infra-agent` sur chaque machine. Il a accès à Docker, ce qui vaut root. Une petite partie, lancée en root, exécute les actions après avoir vérifié la signature. L'agent n'appelle jamais le dashboard et n'accepte que son adresse.
 
@@ -127,7 +128,8 @@ Personne pour le moment. Le premier nom sera ajouté ici.
 | Alpine et autres Linux sans systemd | L'agent doit être lancé à la main. Pas essayés |
 | Windows, Windows Server | Pas supportés |
 | OpenMediaVault | Proposé comme une Debian, pas encore essayé |
-| TrueNAS, Synology | Pas supportés. Sur TrueNAS, l'agent refuse de s'installer |
+| TrueNAS 25.10 et plus récent | Par son API, en lecture seule. Essayé avec une imitation, pas encore sur un vrai TrueNAS |
+| Synology | Pas supporté |
 
 Je veux en ajouter avec le temps. Je ne promets pas de date.
 

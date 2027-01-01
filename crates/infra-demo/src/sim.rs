@@ -908,7 +908,9 @@ impl State {
             ("POST", ["integrations", "test"]) => {}
             ("POST", ["integrations"]) => {
                 let l = list(&mut o["integrations"]);
-                let mut i = l.iter().find(|i| i["type"] == b["type"]).cloned().ok_or("bad_type")?;
+                let nas = (b["type"] == "truenas").then(|| serde_json::from_str(include_str!("truenas.json")).unwrap_or_default());
+                let mut i = nas.or_else(|| l.iter().find(|i| i["type"] == b["type"]).cloned()).ok_or("bad_type")?;
+                i["live"]["last_ok"] = json!(now());
                 i["id"] = json!(n);
                 i["name"] = b["name"].clone();
                 i["config"] = b["config"].clone();

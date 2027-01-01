@@ -62,6 +62,15 @@ pub fn proxmox(i: &Value) -> Limits {
     new(&i["config"]["limits"], vec![("*storage", t("Avertir quand un stockage est plein à", "Warn when a storage is"), t("%", "% full"))], each.collect())
 }
 
+/// TrueNAS : ses pools, et la température de ses disques.
+pub fn truenas(i: &Value) -> Limits {
+    let all = vec![
+        ("*storage", t("Avertir quand un pool est plein à", "Warn when a pool is"), t("%", "% full")),
+        ("*temp", t("Avertir quand un disque dépasse", "Warn when a disk is above"), "°C"),
+    ];
+    new(&i["config"]["limits"], all, arr(&i["live"]["data"]["pools"]).map(|p| (text_of(&p["name"]), text_of(&p["name"]))).collect())
+}
+
 impl Limits {
     pub fn show(self) -> impl IntoView {
         let first = self.all.with_value(|l| l.first().map(|x| x.3));

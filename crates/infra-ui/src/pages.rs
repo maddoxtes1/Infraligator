@@ -11,7 +11,7 @@ use crate::widgets::{
 };
 use infra_proto::action::DASHBOARD;
 use infra_proto::signers::Policy;
-use infra_proto::state::{main_disk, vm};
+use infra_proto::state::{limit, main_disk, vm};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
@@ -149,7 +149,7 @@ fn power(a: App, l: Option<List>, keys: Vec<String>, op: &'static str) {
             let (i, g) = vm_of(v, k)?;
             let at = format!("{}/{}", i["id"], g["vmid"]);
             let name = text_of(&g["name"]);
-            let known = list("integrations").any(|x| x["at"] == at.as_str());
+            let known = list("integrations").any(|x| x["type"] == "opnsense" && x["at"] == at.as_str());
             (known || ["opnsense", "pfsense"].iter().any(|w| name.to_lowercase().contains(w))).then_some(name)
         })
     });
@@ -361,10 +361,11 @@ fn pale(v: &Value, i: &Value, g: &Value) -> Row {
     }
 }
 
-/// Proxmox ou OPNsense lui-même.
+/// Proxmox, OPNsense ou TrueNAS lui-même.
 fn server(v: &Value, i: &Value) -> Row {
     let (l, d) = (&i["live"], &i["live"]["data"]);
     let pve = i["type"] == "proxmox";
+    let nas = i["type"] == "truenas";
     let (ok, off) = (l["ok"] == true, i["active"] == 0);
     let none = || "–".to_owned();
     let of = |x: f64| format!("{} {}", t("sur", "of"), bytes(x));
@@ -373,16 +374,22 @@ fn server(v: &Value, i: &Value) -> Row {
     let cpu = nodes.iter().filter_map(|n| n["cpu"].as_f64()).reduce(f64::max).map(|c| c * 100.0);
     let mem = add(&nodes, "mem").zip(add(&nodes, "maxmem")).filter(|x| x.1 > 0.0);
     let stores: Vec<&Value> = d["storages"].as_array().into_iter().flatten().filter(|_| ok).collect();
-    let disk = add(&stores, "disk").zip(add(&stores, "maxdisk")).filter(|x| x.1 > 0.0);
+    let pools: Vec<&Value> = d["pools"].as_array().into_iter().flatten().filter(|_| ok).collect();
+    let disk = add(&stores, "disk").zip(add(&stores, "maxdisk")).or_else(|| add(&pools, "used").zip(add(&pools, "size"))).filter(|x| x.1 > 0.0);
     // Un pare-feu dans une VM : une seule ligne, avec ce que Proxmox mesure.
     let its = wall_vm(v, i).filter(|_| !off);
     let p = i["power"].as_str().unwrap_or("wait");
     let on = its.is_some() && p == "on";
-    let cpu = cpu.or_else(|| its.as_ref()?.1["cpu"].as_f64().filter(|_| on).map(|c| c * 100.0));
+    let cpu = cpu.or_else(|| d["cpu"].as_f64().filter(|_| ok)).or_else(|| its.as_ref()?.1["cpu"].as_f64().filter(|_| on).map(|c| c * 100.0));
     let mem = mem.or_else(|| d["memory"]["used"].as_f64().zip(d["memory"]["total"].as_f64()).filter(|_| ok));
     let given = its.as_ref().and_then(|x| x.1["maxmem"].as_f64()).filter(|_| on);
     let full = d["disk"]["pct"].as_f64().filter(|_| ok);
     let one = |s: &str| match nodes.as_slice() {
+        [] if nas => match (s, pools.as_slice()) {
+            ("disk", [p]) => format!("truenas:{}:pool:{}", i["id"], text_of(&p["name"])),
+            ("disk", _) => String::new(),
+            _ => format!("truenas:{}:{s}", i["id"]),
+        },
         [] if s == "cpu" => its.as_ref().map(|(p, g)| format!("proxmox:{}:vm:{}:cpu", p["id"], g["vmid"])).unwrap_or_default(),
         [] if (s == "mem" && mem.is_some()) || (s == "disk" && full.is_some()) => format!("opnsense:{}:{s}", i["id"]),
         [n] if s != "disk" => format!("proxmox:{}:node:{}:{s}", i["id"], text_of(&n["node"])),
@@ -405,6 +412,11 @@ fn server(v: &Value, i: &Value) -> Row {
             _ => ("", t(" · avec agent", " · with agent")),
         };
         format!("{first}Proxmox · {g} {}{last}", t("machines", "guests"))
+    } else if nas {
+        let n = pools.len();
+        let bad = pools.iter().filter(|p| crate::facts::pool_bad(p)).count();
+        let more = if bad > 0 { format!(" · {bad} {}", t("à regarder", "to look at")) } else { String::new() };
+        format!("TrueNAS {} · {n} {}{more}", text_of(&d["system"]["version"]).trim_start_matches("TrueNAS-"), if n > 1 { "pools" } else { "pool" })
     } else {
         format!(
             "OPNsense {} · {}/{} {}",
@@ -452,12 +464,18 @@ fn server(v: &Value, i: &Value) -> Row {
             },
         ],
         sum: [None; 3],
-        net: its.as_ref().and_then(|x| x.1["net"].as_f64()).filter(|_| on).or_else(|| total("net")),
+        net: its
+            .as_ref()
+            .and_then(|x| x.1["net"].as_f64())
+            .filter(|_| on)
+            .or_else(|| total("net"))
+            .or_else(|| d["net"]["in"].as_f64().zip(d["net"]["out"].as_f64()).filter(|_| ok).map(|(a, b)| a + b)),
         up: nodes
             .iter()
             .filter_map(|n| n["uptime"].as_i64())
             .min()
             .or_else(|| seen.iter().filter_map(|s| s["uptime"].as_i64()).min())
+            .or_else(|| d["system"]["uptime"].as_i64().filter(|_| ok))
             .or_else(|| its.as_ref()?.1["uptime"].as_i64().filter(|_| on)),
         can: if its.is_some() { powers(p) } else { [false; 3] },
         group: [if pve { format!("p{}", i["id"]) } else { its.as_ref().map(|(p, _)| format!("p{}", p["id"])).unwrap_or_default() }, category(i, v)],
@@ -755,7 +773,7 @@ fn drawer(a: App, l: List, k: String, go: Power) -> AnyView {
     crate::machine::drawer(a, l, k, go, given, gone)
 }
 
-/// Panneau de Proxmox ou d'OPNsense.
+/// Panneau de Proxmox, d'OPNsense ou de TrueNAS.
 fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
     let id: Option<i64> = id.parse().ok();
     let find = move |v: &Value| v["integrations"].as_array().into_iter().flatten().find(|i| id.is_some() && i["id"].as_i64() == id).cloned();
@@ -764,7 +782,7 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
     let pve = i0["type"] == "proxmox";
     let k2 = k.to_owned();
     let more = view! {
-        {move || i.with(|i| i.as_ref().is_some_and(|i| i["type"] == "opnsense" && i["active"] != 0)).then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { crate::home::pin(a, format!("opnsense:{}", i["id"]), text_of(&i["name"])) }>{t("Mettre sur l'accueil", "Put on home page")}</button> })}
+        {move || i.with(|i| i.as_ref().is_some_and(|i| i["type"] != "proxmox" && i["active"] != 0)).then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { crate::home::pin(a, format!("{}:{}", text_of(&i["type"]), i["id"]), text_of(&i["name"])) }>{t("Mettre sur l'accueil", "Put on home page")}</button> })}
         <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { edit_instance(a, Some(i), "") }>"Config"</button>
         <button type="button" on:click=move |_| if let Some(x) = i.get_untracked() { let i = free(|| Memo::new(move |_| a.view.with(find))); panel(a, text_of(&x["name"]), move || view! { {move || i.with(|i| i.as_ref().map(instance))} }) }>{t("Tous les détails", "All details")}</button>
         {pve.then(|| view! { <button type="button" on:click=move |_| if let Some(i) = i.get_untracked() { power_key(a, &i) }>{t("Clé pour allumer et éteindre", "Key to turn on and off")}</button> })}
@@ -786,6 +804,8 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
                 {used(t("Mémoire", "Memory"), &d["memory"]["used"], &d["memory"]["total"], 101.0)}
                 <section>{list("nodes").iter().map(|n| view! { {n["cpu"].as_f64().map(|c| meter(format!("{} · {}", text_of(&n["node"]), t("processeur", "CPU")), c * 100.0, format!("{:.0} %", c * 100.0), false))}{used(t("Mémoire", "Memory"), &n["mem"], &n["maxmem"], 101.0)} }).collect_view()}
                     {list("storages").iter().map(|s| used(text_of(&s["storage"]), &s["disk"], &s["maxdisk"], crate::parts::store_limit(i, s))).collect_view()}
+                    {list("pools").iter().map(|p| view! { <div class="recap-line wide2"><span>{text_of(&p["name"])}</span>{badge(if crate::facts::pool_bad(p) { "critical" } else { "good" }, crate::facts::pool_word(p))}</div>{used(t("Rempli", "Full"), &p["used"], &p["size"], limit(&i["config"]["limits"], "*storage", &text_of(&p["name"]), &Value::Null))} }).collect_view()}
+                    {list("alerts").iter().map(|x| view! { <p class="note bad">{text_of(&x["text"])}</p> }).collect_view()}
                     {list("gateways").iter().map(|g| view! { <div class="recap-line wide2"><span>{text_of(&g["name"])}</span><span class="row tight">{if g["up"] == true { badge("good", t("en ligne", "online")) } else { badge("critical", t("hors ligne", "offline")) }}<span class="num small muted">{g["delay"].as_f64().map(|v| format!("{v:.1} ms"))}</span></span></div> }).collect_view()}</section>
             }
         }))}
@@ -864,6 +884,12 @@ fn series(l: &[Value], kind: &str) -> Vec<(String, String, &'static str)> {
     for i in l.iter().filter(|i| i["type"] == kind) {
         let key = format!("{kind}:{}", i["id"]);
         let d = &i["live"]["data"];
+        if kind == "truenas" && d["cpu"].is_number() {
+            out.push((t("Processeur", "CPU").to_owned(), format!("{key}:cpu"), "%"));
+        }
+        for p in d["pools"].as_array().into_iter().flatten().map(|p| text_of(&p["name"])) {
+            out.push((format!("{p} · {}", t("rempli", "full")), format!("{key}:pool:{p}"), "%"));
+        }
         if d["memory"].is_object() {
             out.push((t("Mémoire", "Memory").to_owned(), format!("{key}:mem"), "%"));
         }
@@ -897,6 +923,13 @@ fn instance(i: &Value) -> AnyView {
                 {gw.iter().map(|g| view! { <tr><td>{text_of(&g["name"])}</td><td>{if g["up"] == true { badge("good", t("en ligne", "online")) } else { badge("critical", t("hors ligne", "offline")) }}</td><td class="num">{g["delay"].as_f64().map(|v| format!("{v:.1} ms"))}</td><td class="num">{g["loss"].as_f64().map(|v| format!("{v:.1} %"))}</td></tr> }).collect_view()}
             </tbody></table></div> })}
             {node.as_object().filter(|n| !n.is_empty()).map(exporter)}
+            {(!rows("disks").is_empty()).then(|| view! { <h3>{t("Disques", "Disks")}</h3><div class="scroll"><table><thead><tr><th>{t("Nom", "Name")}</th><th>{t("Modèle", "Model")}</th><th>{t("Taille", "Size")}</th><th>"Pool"</th><th>"°C"</th></tr></thead><tbody>
+                {rows("disks").iter().map(|k| view! { <tr><td>{text_of(&k["name"])}</td><td>{text_of(&k["model"])}</td><td class="num">{k["size"].as_f64().map(bytes)}</td><td>{text_of(&k["pool"])}</td><td class="num">{k["temp"].as_f64().map(|t| format!("{t:.0}"))}</td></tr> }).collect_view()}
+            </tbody></table></div> })}
+            {(!rows("apps").is_empty()).then(|| view! { <h3>{t("Applications", "Apps")}</h3><div class="scroll"><table><tbody>
+                {rows("apps").iter().map(|x| view! { <tr><td>{text_of(&x["name"])}</td><td>{badge(match x["state"].as_str() { Some("RUNNING") => "good", Some("CRASHED" | "ERROR") => "critical", _ => "" }, crate::facts::app_word(x))}</td><td>{text_of(&x["version"])}</td><td>{(x["update"] == true).then(|| t("mise à jour disponible", "update available"))}</td></tr> }).collect_view()}
+            </tbody></table></div> })}
+            {d["update"].as_str().map(|v| view! { <p class="small muted">{format!("TrueNAS {v} · {}", t("mise à jour disponible", "update available"))}</p> })}
             {(!vpn.is_empty() || !wg.is_empty()).then(|| view! { <h3>"VPN"</h3><div class="row">
                 {vpn.iter().map(|v| badge(if v["status"] == "connected" || v["status"] == "ok" { "good" } else { "critical" }, text_of(&v["name"]))).collect_view()}
                 {wg.iter().map(|v| badge(if v["status"] == "online" { "good" } else { "" }, text_of(&v["name"]))).collect_view()}
@@ -936,11 +969,11 @@ pub fn edit_instance(a: App, old: Option<Value>, kind: &'static str) {
     free(|| instance_form(a, old, kind, Value::Null));
 }
 
-/// Relier un OPNsense en partant de sa VM : le lien est déjà connu.
-pub fn wall_from(a: App, i: i64, g: &Value) {
+/// Relier un OPNsense ou un TrueNAS en partant de sa VM : le lien est déjà connu.
+pub fn from_vm(a: App, i: i64, g: &Value, kind: &'static str) {
     let near = g["near"].as_str().or_else(|| g["ip"].as_str()).map(|x| format!("https://{x}"));
     let o = json!({"name": g["name"], "config": {"url": near, "vm": format!("{i}/{}", g["vmid"])}});
-    free(|| instance_form(a, None, "opnsense", o));
+    free(|| instance_form(a, None, kind, o));
 }
 
 /// `first` : ce qu'on sait déjà d'un nouveau.
@@ -982,18 +1015,30 @@ fn instance_form(a: App, old: Option<Value>, kind: &'static str, first: Value) {
     gws.retain(|g| seen_gw.insert(g.clone()));
     let with = RwSignal::new(false);
     let host = StoredValue::new(o.clone());
-    let limits = (!new && o["type"] == "proxmox").then(|| crate::limits::proxmox(&o));
+    let limits = match o["type"].as_str().filter(|_| !new) {
+        Some("proxmox") => Some(crate::limits::proxmox(&o)),
+        Some("truenas") => Some(crate::limits::truenas(&o)),
+        _ => None,
+    };
+    let brand = match kind.get_untracked().as_str() {
+        "proxmox" => "Proxmox",
+        "truenas" => "TrueNAS",
+        _ => "OPNsense",
+    };
     let body = move || json!({"type": kind.get_untracked(), "name": name.get_untracked(), "secret": sec.get_untracked(), "force": force.get_untracked(), "config": {"url": url.get_untracked(), "fingerprint": fp.get_untracked(), "node_exporter": exp.get_untracked(), "watch": watch.get_untracked(), "vm": vm.get_untracked()}});
     open_modal(a, move || {
         let (id, groups, gws, opts) = (id.clone(), groups.clone(), gws.clone(), opts.clone());
         view! {
-            {x_head(format!("{} {}", if new { t("Relier", "Connect") } else { t("Config de", "Settings of") }, if !new { name.get_untracked() } else if kind.get_untracked() == "proxmox" { "Proxmox".to_owned() } else { "OPNsense".to_owned() }), move || a.close())}
+            {x_head(format!("{} {}", if new { t("Relier", "Connect") } else { t("Config de", "Settings of") }, if !new { name.get_untracked() } else { brand.to_owned() }), move || a.close())}
             {move || (new && kind.get() == "proxmox").then(|| view! { <div class="ways" role="radiogroup" aria-label=t("Comment le relier", "How to connect it")>{[
                 (false, t("Clé API seule", "API key only"), t("Le plus simple : rien à installer sur Proxmox.", "The simplest: nothing to install on Proxmox.")),
                 (true, t("Clé API et agent", "API key and agent"), t("Ajoute la charge de chaque cœur. Un petit programme en lecture seule tourne sur Proxmox.", "Adds the load of each core. A small read-only program runs on Proxmox.")),
             ].map(|(on, n, h)| view! { <button type="button" class="part-of pick-kind" role="radio" class:primary=move || with.get() == on aria-checked=move || (with.get() == on).to_string() on:click=move |_| with.set(on)><span class="grow"><b>{n}</b><br /><span class="small">{h}</span></span></button> }).collect_view()}</div> })}
             <details open=new><summary>{t("Créer la clé en lecture seule", "Create the read-only key")}</summary>
-                {move || if kind.get() == "proxmox" { view! { <pre>"pveum user add infra@pve\npveum acl modify / --users infra@pve --roles PVEAuditor\npveum user token add infra@pve dash --privsep 1\npveum acl modify / --tokens 'infra@pve!dash' --roles PVEAuditor"</pre><p class="small">{t("Secret : infra@pve!dash=VALEUR", "Secret: infra@pve!dash=VALUE")}</p> }.into_any() } else { view! { <p class="small">{t("Système, Accès, Utilisateurs : crée « infra-ro » avec seulement : Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (pour la mémoire et le disque), Reporting: Traffic (pour le trafic). Puis crée une clé d'API. Secret : CLÉ:SECRET", "System, Access, Users: create \"infra-ro\" with only: Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (for memory and disk), Reporting: Traffic (for traffic). Then create an API key. Secret: KEY:SECRET")}</p> }.into_any() }}
+                {move || if kind.get() == "proxmox" { view! { <pre>"pveum user add infra@pve\npveum acl modify / --users infra@pve --roles PVEAuditor\npveum user token add infra@pve dash --privsep 1\npveum acl modify / --tokens 'infra@pve!dash' --roles PVEAuditor"</pre><p class="small">{t("Secret : infra@pve!dash=VALEUR", "Secret: infra@pve!dash=VALUE")}</p> }.into_any() } else if kind.get() == "truenas" { view! { <ol class="small">
+                    <li>{t("Dans TrueNAS : Credentials, Users, Add. Nom « infra-ro », un long mot de passe au hasard, « TrueNAS Access » coché, avec le rôle « Readonly Admin ». Ni SMB, ni SSH, ni sudo.", "In TrueNAS: Credentials, Users, Add. Name \"infra-ro\", a long random password, \"TrueNAS Access\" ticked, with the role \"Readonly Admin\". No SMB, SSH or sudo.")}</li>
+                    <li>{t("Clique sur la ligne d'infra-ro, puis « Add API Key ». TrueNAS ne montre la clé qu'une fois.", "Click infra-ro's row, then \"Add API Key\". TrueNAS shows the key only once.")}</li>
+                </ol><p class="small">{t("Secret : infra-ro:CLÉ. Une clé qui peut changer quelque chose est refusée.", "Secret: infra-ro:KEY. A key that can change anything is refused.")}</p> }.into_any() } else { view! { <p class="small">{t("Système, Accès, Utilisateurs : crée « infra-ro » avec seulement : Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (pour la mémoire et le disque), Reporting: Traffic (pour le trafic). Puis crée une clé d'API. Secret : CLÉ:SECRET", "System, Access, Users: create \"infra-ro\" with only: Status: Gateways, Status: OpenVPN, VPN: WireGuard, Interfaces: Virtual IPs: Status, System: Firmware, Lobby: Dashboard (for memory and disk), Reporting: Traffic (for traffic). Then create an API key. Secret: KEY:SECRET")}</p> }.into_any() }}
             </details>
             {field(t("Nom", "Name"), name, "text", "")}
             {field(t("Adresse", "Address"), url, "url", if kind.get_untracked() == "proxmox" { "https://pve.example.com:8006" } else { "https://192.0.2.1" })}
@@ -1004,12 +1049,12 @@ fn instance_form(a: App, old: Option<Value>, kind: &'static str, first: Value) {
             {move || seen.get().then(|| view! { <p class="note">{t("Compare cette empreinte avec celle affichée sur la machine elle-même (Proxmox : nœud, Certificats). Elle sera la seule acceptée ensuite.", "Compare this fingerprint with the one shown on the machine itself (Proxmox: node, Certificates). Only this one will be accepted from now on.")}</p> })}
             {field(if new { "Secret" } else { t("Secret (vide : inchangé)", "Secret (empty: unchanged)") }, sec, "password", "")}
             {move || (kind.get() == "opnsense").then(|| field(t("Adresse node_exporter (option)", "node_exporter address (optional)"), exp, "url", "http://192.0.2.1:9100/metrics"))}
-            {(kind.get_untracked() == "opnsense" && opts.len() > 2).then(|| select(t("Sa VM dans Proxmox", "Its VM in Proxmox"), vm, opts))}
+            {(kind.get_untracked() != "proxmox" && opts.len() > 2).then(|| select(t("Sa VM dans Proxmox", "Its VM in Proxmox"), vm, opts))}
             {new.then(|| check(t("Ajouter même si elle ne répond pas encore", "Add even if it does not answer yet"), force))}
             {(!gws.is_empty()).then(|| view! { <h3>{t("Passerelles à surveiller", "Gateways to watch")}</h3><p class="small muted">{t("Rien de coché : toutes. Une passerelle de secours normalement éteinte n'a pas à être cochée.", "Nothing ticked: all. A backup gateway that is normally off does not need ticking.")}</p>
                 {gws.into_iter().map(|g| { let (g1, g2) = (g.clone(), g.clone()); view! { <label class="check"><input type="checkbox" prop:checked=move || watch.with(|w| w.contains(&g1)) on:change:target=move |e| { let on = e.target().checked(); watch.update(|w| { w.retain(|x| *x != g2); if on { w.push(g2.clone()); } }) } />{g}</label> } }).collect_view()} })}
             {(!new && kind.get_untracked() == "proxmox").then(|| host_agents(a, &host.get_value()))}
-            {limits.map(|l| view! { <h3>{t("Alertes de ce Proxmox", "Alerts for this Proxmox")}</h3>{l.show()} })}
+            {limits.map(|l| view! { <h3>{format!("{} {brand}", t("Alertes de ce", "Alerts for this"))}</h3>{l.show()} })}
             {(!new).then(|| check(t("Active", "Active"), active))}
             {(!new && groups.len() > 1).then(|| select(t("Catégorie", "Category"), group, groups))}
             <div class="row">{button(t("Tester", "Test"), "", move || async move { a.config("POST", "/api/integrations/test", body()).await?; a.say(t("Connexion réussie, lecture seule confirmée.", "Connected, read-only confirmed.")); Ok(()) })}</div>

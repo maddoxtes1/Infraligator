@@ -154,12 +154,24 @@ pub fn explain(e: &str) -> String {
         "sign_replay" => t("Signature déjà utilisée : recommence.", "Signature already used: try again."),
         "wrong_action" => t("Ce texte signe une autre action.", "This text signs a different action."),
         "write_rights" => return format!("{} {more}", t("Refusé : cette clé a plus de droits que la lecture :", "Refused: this key can do more than read:")),
+        "key_refused" => t(
+            "TrueNAS refuse cette clé. Vérifie le nom du compte, et que la clé est bien à lui.",
+            "TrueNAS refuses this key. Check the account name, and that the key belongs to it.",
+        ),
+        "key_expired" => {
+            t("Cette clé est expirée ou annulée dans TrueNAS : crée-en une nouvelle.", "This key is expired or revoked in TrueNAS: create a new one.")
+        }
+        "key_otp" => t(
+            "Ce compte demande un code à usage unique. Prends un compte réservé au dashboard, sans ce code.",
+            "This account asks for a one-time code. Use an account reserved for the dashboard, without it.",
+        ),
+        "no_roles" => t("Refusé : TrueNAS ne dit pas clairement ce que cette clé peut faire.", "Refused: TrueNAS does not clearly say what this key can do."),
         "no_power_right" => t("Cette clé n'a pas le droit VM.PowerMgmt.", "This key lacks the VM.PowerMgmt right."),
         "power_off" => t("La clé d'alimentation n'est pas réglée pour ce Proxmox.", "No power key is set for this Proxmox."),
         "secret_needed" => t("Adresse ou certificat changé : ressaisis aussi le secret.", "Address or certificate changed: enter the secret again too."),
         "bad_secret" => t(
-            "Secret mal formé (Proxmox : utilisateur@realm!nom=valeur ; OPNsense : clé:secret).",
-            "Malformed secret (Proxmox: user@realm!name=value; OPNsense: key:secret).",
+            "Secret mal formé (Proxmox : utilisateur@realm!nom=valeur ; OPNsense : clé:secret ; TrueNAS : utilisateur:clé).",
+            "Malformed secret (Proxmox: user@realm!name=value; OPNsense: key:secret; TrueNAS: user:key).",
         ),
         "bad_url" => t("Adresse invalide.", "Invalid address."),
         "bad_address" => t("Adresse IP invalide.", "Invalid IP address."),

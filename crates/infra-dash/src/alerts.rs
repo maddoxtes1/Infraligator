@@ -352,6 +352,9 @@ fn instance(e: &mut Eval, row: &Value, d: &Map<String, Value>, r: &Value) {
         }
         return;
     }
+    if row["type"] == "truenas" {
+        return truenas(e, &cfg["limits"], &g, r);
+    }
     let watch: Vec<&str> = arr(&cfg["watch"]).filter_map(Value::as_str).collect();
     let gws = g("gateways");
     let watched: Vec<&Value> = arr(&gws).filter(|x| watch.is_empty() || watch.contains(&s(&x["name"]))).collect();
@@ -363,6 +366,46 @@ fn instance(e: &mut Eval, row: &Value, d: &Map<String, Value>, r: &Value) {
     }
     if watched.len() > 1 && watched.iter().all(|x| x["up"] == false) {
         e.add("gw-all", CRITICAL, 60, "aucune passerelle surveillée ne fonctionne".into(), "no watched gateway is up".into(), String::new());
+    }
+}
+
+fn truenas(e: &mut Eval, limits: &Value, g: &impl Fn(&str) -> Value, r: &Value) {
+    for p in arr(&g("pools")) {
+        let (n, st) = (s(&p["name"]), s(&p["status"]));
+        let why = || s(&p["detail"]).to_owned();
+        if st != "ONLINE" {
+            e.add(&format!("pool:{n}"), CRITICAL, 0, format!("pool {n} : état {st}"), format!("pool {n}: state {st}"), why());
+        } else if p["healthy"] == false || p["warning"] == true {
+            e.add(&format!("pool:{n}"), HIGH, 0, format!("pool {n} à regarder"), format!("pool {n} needs a look"), why());
+        }
+        let most = limit(limits, "*storage", n, r);
+        if let (Some(u), Some(m)) = (p["used"].as_f64(), p["size"].as_f64())
+            && m > 0.0
+            && u * 100.0 / m > most
+        {
+            let (fr, en) = (format!("pool {n} plein à plus de {most:.0} %"), format!("pool {n} above {most:.0}%"));
+            e.add(&format!("storage:{n}"), MEDIUM, 0, fr, en, format!("{:.1} %", u * 100.0 / m));
+        }
+    }
+    for d in arr(&g("disks")) {
+        let n = s(&d["name"]);
+        if let Some(t) = d["temp"].as_f64().filter(|t| *t > limit(limits, "*temp", "", r)) {
+            e.add(&format!("temp:{n}"), MEDIUM, 300, format!("{n} trop chaud"), format!("{n} is too hot"), format!("{t:.0} °C"));
+        }
+    }
+    for a in arr(&g("apps")).filter(|a| a["state"] == "CRASHED") {
+        let n = s(&a["name"]);
+        e.add(&format!("app:{n}"), HIGH, 60, format!("application {n} plantée"), format!("app {n} crashed"), String::new());
+    }
+    // Ses propres alertes. L'état et le remplissage des pools sont déjà dits plus haut.
+    for a in arr(&g("alerts")).filter(|a| !["VolumeStatus", "ZpoolCapacity"].iter().any(|k| s(&a["kind"]).starts_with(k))) {
+        let sev = match a["rank"].as_i64() {
+            Some(..=2) | None => MEDIUM,
+            Some(3) => HIGH,
+            _ => CRITICAL,
+        };
+        let text = s(&a["text"]);
+        e.add(&format!("own:{}", s(&a["id"])), sev, 0, text.into(), text.into(), String::new());
     }
 }
 
@@ -386,6 +429,14 @@ pub fn instance_events(app: &App, i: &Instance, new: &Map<String, Value>) {
             && b > 0
         {
             ev(CRITICAL, format!("l'hôte {} a redémarré", s(&n["node"])), format!("host {} rebooted", s(&n["node"])), format!("uptime {b} s"));
+        }
+    }
+    if i.kind == "truenas" {
+        let up = |m: &Map<String, Value>| m.get("system").and_then(|s| s["uptime"].as_i64());
+        if let (Some(a), Some(b)) = (up(&old), up(new))
+            && b < a
+        {
+            ev(HIGH, "a redémarré".into(), "rebooted".into(), format!("uptime {b} s"));
         }
     }
     let seen: HashSet<String> = list(&old, "tasks").iter().map(|t| s(&t["upid"]).to_owned()).collect();
@@ -675,6 +726,16 @@ pub fn daily(app: &App) -> rusqlite::Result<()> {
         let f = app.source(&format!("opnsense:{}", i["id"])).data.get("firmware").cloned().unwrap_or_default();
         if f["updates"].as_i64().unwrap_or(0) > 0 {
             lines.push(format!("{} : {}", s(&i["name"]), app.tr("mise à jour disponible", "update available")));
+        }
+    }
+    for i in app.db.all("SELECT id,name FROM integration_instances WHERE type='truenas' AND active=1", [])? {
+        let d = app.source(&format!("truenas:{}", i["id"])).data;
+        if let Some(v) = d.get("update").and_then(Value::as_str) {
+            lines.push(format!("{} : TrueNAS {v}", s(&i["name"])));
+        }
+        let n = d.get("apps").map_or(0, |a| arr(a).filter(|a| a["update"] == true).count());
+        if n > 0 {
+            lines.push(format!("{} : {n} {}", s(&i["name"]), app.tr("application(s) à mettre à jour", "app(s) to update")));
         }
     }
     let signed = app.audit.tail(500).iter().filter(|e| e["action"] == "relay" && e["ts"].as_i64().unwrap_or(0) > n - 86400).count();

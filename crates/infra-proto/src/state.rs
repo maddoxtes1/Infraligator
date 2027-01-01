@@ -198,12 +198,12 @@ pub fn mark(machines: &mut Value, integrations: &mut Value, moves: &Moves, known
             all(&mut st["other"]).for_each(&mut one);
         }
     }
-    // Un pare-feu n'a pas d'agent : sa VM est choisie dans ses réglages (`vm`,
+    // Un pare-feu ou un TrueNAS n'a pas d'agent : sa VM est choisie dans ses réglages (`vm`,
     // « none » pour aucune), sinon reconnue.
     let seen = integrations.clone();
     let mut taken: Vec<String> = list(machines).filter_map(|m| m["at"].as_str().map(str::to_owned)).collect();
     let (mut asks, mut wall) = (Vec::new(), false);
-    for i in all(integrations).filter(|i| i["type"] == "opnsense") {
+    for i in all(integrations).filter(|i| i["type"] == "opnsense" || i["type"] == "truenas") {
         let id = format!("i:{}", i["id"]);
         let set = i["config"]["vm"].as_str().unwrap_or("").to_owned();
         let at = match set.as_str() {
@@ -216,7 +216,7 @@ pub fn mark(machines: &mut Value, integrations: &mut Value, moves: &Moves, known
         let mut m = json!({"state": "active", "live": i["live"]});
         m["live"]["data"] = json!({"system": {"uptime": its.map(|x| &x.1["uptime"])}});
         i["power"] = if i["active"] == 0 { Value::Null } else { json!(power(&m, its, mv, now)) };
-        wall |= ["starting", "stopping", "restarting"].iter().any(|p| i["power"] == *p);
+        wall |= i["type"] == "opnsense" && ["starting", "stopping", "restarting"].iter().any(|p| i["power"] == *p);
         i["at"] = json!(at.filter(|_| its.is_some()));
         if let Some(a) = i["at"].as_str() {
             taken.push(a.to_owned());
@@ -230,7 +230,7 @@ pub fn mark(machines: &mut Value, integrations: &mut Value, moves: &Moves, known
         all(integrations).filter(|i| i["active"] != 0 && i["type"] == "proxmox" && i["live"]["ok"] == false).for_each(|i| i["power"] = json!("wall"));
     }
     for i in all(integrations).filter(|i| asks.contains(&i["id"])) {
-        i["maybe"] = json!(by_name("opnsense", &seen, &taken));
+        i["maybe"] = json!(by_name(i["type"].as_str().unwrap_or("?"), &seen, &taken));
     }
     for i in all(integrations).filter(|i| i["type"] == "proxmox") {
         let id = i["id"].to_string();
