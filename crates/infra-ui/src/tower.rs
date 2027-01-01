@@ -7,6 +7,7 @@ use crate::editor::{Step, Tar, keep_tar, no_sha, not_in_file, open_tar, send_tar
 use crate::js;
 use crate::text::{bytes, explain, t};
 use crate::widgets::{Text, badge, button, check, field, finish_to, free, open_modal, select, x_head};
+use crate::win::Pane;
 use infra_proto::action::valid_container;
 use infra_proto::dockerman::{Field, Form};
 use leptos::prelude::*;
@@ -43,6 +44,8 @@ struct Row {
 #[derive(Clone, Copy)]
 struct Ed {
     a: App,
+    /// Sa fenêtre, une fois ouverte.
+    pane: StoredValue<Option<Pane>>,
     host: Text,
     new: Flag,
     name: Text,
@@ -121,6 +124,7 @@ fn plus(kind: &str) -> &'static str {
 impl Ed {
     fn blank(a: App, host: &str) -> Self {
         Self {
+            pane: StoredValue::new(None),
             a,
             host: RwSignal::new(host.to_owned()),
             new: RwSignal::new(true),
@@ -274,6 +278,9 @@ impl Ed {
                 // La suite est un changement : on relit ce qu'Unraid a gardé, avant de dire que c'est fini.
                 if let Ok(v) = a.read(&id, &format!("/v1/containers/{name}/template")).await {
                     self.new.set(false);
+                    if let Some(p) = self.pane.get_value() {
+                        p.key.set(key_of(&id, &name));
+                    }
                     self.load(&v);
                 }
                 self.step.set(Step::Done(j["result"]["warn"].as_str().map(str::to_owned)));
@@ -375,8 +382,16 @@ impl Ed {
     }
 }
 
+/// La même config ne s'ouvre qu'une fois.
+fn key_of(machine: &str, name: &str) -> String {
+    format!("unraid/{machine}/{name}")
+}
+
 /// Changer un docker d'Unraid.
 pub fn edit(a: App, machine: String, name: String) {
+    if crate::win::front(a, &key_of(&machine, &name), None) {
+        return;
+    }
     a.run(async move {
         let v = a.read(&machine, &format!("/v1/containers/{name}/template")).await?;
         let e = free(|| Ed::blank(a, &machine));
@@ -770,45 +785,62 @@ fn part(e: Ed, kind: &'static str) -> impl IntoView {
 fn show(e: Ed) {
     let a = e.a;
     let l = hosts(a);
-    open_modal(a, move || {
-        let where_to = l.iter().find(|h| h.0 == e.host.get_untracked()).map(|h| h.1.clone()).unwrap_or_default();
-        let (l, one) = (l.clone(), l.len() < 2);
-        view! {
-            <div class="tpl-head">{x_head(move || if e.new.get() { format!("{}{where_to}", t("Nouveau docker sur ", "New container on ")) } else { format!("{}{}", t("Config de ", "Settings of "), e.name.get_untracked()) }, move || a.close())}</div>
-            <div class="tpl ed uform" on:focusin=move |x| { if event_target::<leptos::web_sys::Element>(&x).closest(".dirs, .dir").ok().flatten().is_none() { e.browse.set(None); } }>
-                <div class="side-by">
-                    {about(e)}
-                    {(e.new.get_untracked() && !one).then(|| select("Unraid", e.host, l))}
-                    <label class="field"><span>{t("Nom", "Name")}</span><input id="uname" prop:value=e.name placeholder="mon-app" autocomplete="off" spellcheck="false" disabled=move || !e.new.get() on:input:target=move |x| e.name.set(x.target().value()) /></label>
-                    <div class="with-file">{cell(t("Image Docker", "Docker image"), e.image, "linuxserver/heimdall:latest")}
-                        <label class="btn pickfile">{t("Fichier .tar", ".tar file")}<input type="file" id="utar" accept=".tar,.tar.gz,.tgz" title=t("Prendre l'image dans un fichier de ton PC, au lieu d'Internet", "Take the image from a file on your PC, instead of the Internet") on:change:target=move |x| {
-                            let kept = keep_tar(a, "utar");
-                            x.target().set_value("");
-                            if let Some(k) = kept { a.run(async move {
-                                let k = open_tar(a, k).await?;
-                                e.drop_tar();
-                                // Une nouvelle version du même docker garde son nom d'image.
-                                if !k.names.contains(&e.image.get_untracked()) { e.image.set(k.names[0].clone()); }
-                                e.tar.set(Some(k));
-                                Ok(())
-                            }); }
-                        } /></label></div>
-                    {tar_box(e)}
-                    {move || { let mut l = e.nets.get(); let now = e.network.get_untracked(); if !now.is_empty() && !l.contains(&now) { l.insert(0, now); } select(t("Réseau", "Network"), e.network, l.into_iter().filter(|n| n != "none").map(|n| (n.clone(), n)).collect()) }}
-                    {field(t("Adresse de son site", "Its web page"), e.webui, "text", "http://[IP]:[PORT:8080]/")}
-                    <p class="muted small">{t("[IP] et [PORT:8080] sont remplacés par Unraid.", "[IP] and [PORT:8080] are filled in by Unraid.")}</p>
-                    {field(t("Adresse de son logo", "Its logo address"), e.icon, "text", "https://…/logo.png")}
-                    {move || e.new.get().then(|| check(t("Démarrer avec Unraid", "Start with Unraid"), e.start))}
-                    {check(t("Mode privilégié", "Privileged mode"), e.privileged)}
-                    {move || e.privileged.get().then(|| view! { <p class="note bad">{t("Ce docker aura les mêmes pouvoirs qu'Unraid lui-même. Une signature critique sera demandée.", "This container will have the same powers as Unraid itself. A critical signature will be required.")}</p> })}
-                    {move || (!e.new.get() && e.extra.get_value()).then(|| view! { <p class="note">{t("Ce docker a des paramètres en plus, écrits dans Unraid. Ils sont gardés tels quels, et ne se changent que là-bas.", "This container has extra parameters, written in Unraid. They are kept as they are, and can only be changed there.")}</p> })}
-                </div>
-                <div>{KINDS.into_iter().map(|k| part(e, k)).collect_view()}
-                    <p class="muted small">{t("Sans signature critique, un docker n'a accès qu'à son dossier dans appdata", "Without a critical signature, a container can only reach its own appdata folder")}{move || { let r = e.roots.get(); (!r.is_empty()).then(|| format!("{}{}", t(", et à ", ", and "), r.join(", "))) }}"."</p>
-                </div>
-            </div>
-            <div class="tpl-foot">{move || { let l = if e.new.get() { e.warns() } else { vec![] }; (!l.is_empty()).then(|| view! { <div class="note bad" id="warns"><b>{t("Ce docker aura des droits en plus sur Unraid. Une signature critique sera demandée :", "This container will have extra rights on Unraid. A critical signature will be required:")}</b><ul class="says">{l.into_iter().map(|w| view! { <li>{w}</li> }).collect_view()}</ul></div> }) }}{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button>
-                {move || (!matches!(e.step.get(), Step::Work(_))).then(|| button(if e.new.get() { t("Installer", "Install") } else { t("Appliquer et redémarrer", "Apply and restart") }, "primary", move || e.apply(false)))}</div></div>
+    let where_to = l.iter().find(|h| h.0 == e.host.get_untracked()).map(|h| h.1.clone()).unwrap_or_default();
+    let title = move || {
+        if e.new.get() {
+            format!("{}{where_to}", t("Nouveau docker sur ", "New container on "))
+        } else {
+            format!("{}{}", t("Config de ", "Settings of "), e.name.get())
         }
-    });
+    };
+    let key = if e.new.get_untracked() { String::new() } else { key_of(&e.host.get_untracked(), &e.name.get_untracked()) };
+    crate::win::open(
+        a,
+        key,
+        title,
+        move || e.host.get(),
+        false,
+        move |p| {
+            e.pane.set_value(Some(p));
+            let (l, one) = (l.clone(), l.len() < 2);
+            // Plusieurs peuvent être ouvertes : chacune a son propre champ de fichier.
+            let utar = format!("utar-{}", p.n);
+            view! {
+                <div class="tpl ed uform" on:focusin=move |x| { if event_target::<leptos::web_sys::Element>(&x).closest(".dirs, .dir").ok().flatten().is_none() { e.browse.set(None); } }>
+                    <div class="side-by">
+                        {about(e)}
+                        {(e.new.get_untracked() && !one).then(|| select("Unraid", e.host, l))}
+                        <label class="field"><span>{t("Nom", "Name")}</span><input id="uname" prop:value=e.name placeholder="mon-app" autocomplete="off" spellcheck="false" disabled=move || !e.new.get() on:input:target=move |x| e.name.set(x.target().value()) /></label>
+                        <div class="with-file">{cell(t("Image Docker", "Docker image"), e.image, "linuxserver/heimdall:latest")}
+                            <label class="btn pickfile">{t("Fichier .tar", ".tar file")}<input type="file" id=utar.clone() accept=".tar,.tar.gz,.tgz" title=t("Prendre l'image dans un fichier de ton PC, au lieu d'Internet", "Take the image from a file on your PC, instead of the Internet") on:change:target=move |x| {
+                                let kept = keep_tar(a, &utar);
+                                x.target().set_value("");
+                                if let Some(k) = kept { a.run(async move {
+                                    let k = open_tar(a, k).await?;
+                                    e.drop_tar();
+                                    // Une nouvelle version du même docker garde son nom d'image.
+                                    if !k.names.contains(&e.image.get_untracked()) { e.image.set(k.names[0].clone()); }
+                                    e.tar.set(Some(k));
+                                    Ok(())
+                                }); }
+                            } /></label></div>
+                        {tar_box(e)}
+                        {move || { let mut l = e.nets.get(); let now = e.network.get_untracked(); if !now.is_empty() && !l.contains(&now) { l.insert(0, now); } select(t("Réseau", "Network"), e.network, l.into_iter().filter(|n| n != "none").map(|n| (n.clone(), n)).collect()) }}
+                        {field(t("Adresse de son site", "Its web page"), e.webui, "text", "http://[IP]:[PORT:8080]/")}
+                        <p class="muted small">{t("[IP] et [PORT:8080] sont remplacés par Unraid.", "[IP] and [PORT:8080] are filled in by Unraid.")}</p>
+                        {field(t("Adresse de son logo", "Its logo address"), e.icon, "text", "https://…/logo.png")}
+                        {move || e.new.get().then(|| check(t("Démarrer avec Unraid", "Start with Unraid"), e.start))}
+                        {check(t("Mode privilégié", "Privileged mode"), e.privileged)}
+                        {move || e.privileged.get().then(|| view! { <p class="note bad">{t("Ce docker aura les mêmes pouvoirs qu'Unraid lui-même. Une signature critique sera demandée.", "This container will have the same powers as Unraid itself. A critical signature will be required.")}</p> })}
+                        {move || (!e.new.get() && e.extra.get_value()).then(|| view! { <p class="note">{t("Ce docker a des paramètres en plus, écrits dans Unraid. Ils sont gardés tels quels, et ne se changent que là-bas.", "This container has extra parameters, written in Unraid. They are kept as they are, and can only be changed there.")}</p> })}
+                    </div>
+                    <div>{KINDS.into_iter().map(|k| part(e, k)).collect_view()}
+                        <p class="muted small">{t("Sans signature critique, un docker n'a accès qu'à son dossier dans appdata", "Without a critical signature, a container can only reach its own appdata folder")}{move || { let r = e.roots.get(); (!r.is_empty()).then(|| format!("{}{}", t(", et à ", ", and "), r.join(", "))) }}"."</p>
+                    </div>
+                </div>
+                <div class="tpl-foot">{move || { let l = if e.new.get() { e.warns() } else { vec![] }; (!l.is_empty()).then(|| view! { <div class="note bad" id="warns"><b>{t("Ce docker aura des droits en plus sur Unraid. Une signature critique sera demandée :", "This container will have extra rights on Unraid. A critical signature will be required:")}</b><ul class="says">{l.into_iter().map(|w| view! { <li>{w}</li> }).collect_view()}</ul></div> }) }}{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| p.close(a)>{t("Fermer", "Close")}</button>
+                    {move || (!matches!(e.step.get(), Step::Work(_))).then(|| button(if e.new.get() { t("Installer", "Install") } else { t("Appliquer et redémarrer", "Apply and restart") }, "primary", move || e.apply(false)))}</div></div>
+            }
+        },
+    );
 }

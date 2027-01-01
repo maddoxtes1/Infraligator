@@ -9,6 +9,7 @@ use crate::machine::{MAX_FILE, send_blob};
 use crate::parts::arr;
 use crate::text::{bytes, explain, t};
 use crate::widgets::{Text, area, badge, button, check, field, finish, finish_to, free, open_modal, select, x_head};
+use crate::win::{Pane, term_button};
 use infra_proto::action::valid_name;
 use infra_proto::service::{self, Folder, Port, Service, Var, looks_secret};
 use infra_proto::{compose, valid_env_key};
@@ -158,6 +159,10 @@ pub enum Step {
 #[derive(Clone, Copy)]
 struct Ed {
     a: App,
+    /// Plusieurs peuvent être ouvertes : chacune a ses propres champs de fichier.
+    n: usize,
+    /// Sa fenêtre, une fois ouverte.
+    pane: StoredValue<Option<Pane>>,
     mode: RwSignal<Mode>,
     host: Text,
     name: Text,
@@ -334,6 +339,13 @@ fn missing(a: App) -> Option<String> {
     })
 }
 
+/// Les dossiers où cette machine range ses stacks.
+fn roots_of(a: App, machine: &str) -> Vec<String> {
+    a.view
+        .with(|v| arr(&v["machines"]).find(|m| m["id"] == machine).map(|m| arr(&m["live"]["data"]["health"]["config"]["stack_roots"]).map(text_of).collect()))
+        .unwrap_or_default()
+}
+
 fn has_stack(a: App, machine: &str, stack: &str) -> bool {
     a.machine(machine).is_some_and(|m| arr(&m["live"]["data"]["stacks"]["stacks"]).any(|s| s["name"] == stack))
 }
@@ -373,6 +385,8 @@ impl Ed {
     fn new(a: App, mode: Mode, host: &str) -> Self {
         Self {
             a,
+            n: number(),
+            pane: StoredValue::new(None),
             auto: StoredValue::new(mode == Mode::New),
             mode: RwSignal::new(mode),
             host: text(host),
@@ -397,6 +411,30 @@ impl Ed {
     fn now(self) -> Option<Cells> {
         let n = self.tab.get();
         self.cells.with(|l| l.iter().find(|c| c.n == n).or(l.first()).copied())
+    }
+
+    /// L'onglet du docker cliqué : par son nom, ou parce que le sien le contient.
+    fn pick(self, on: &str) {
+        let c = self.cells.with_untracked(|l| {
+            let by = |f: &dyn Fn(&str) -> bool| l.iter().find(|c| c.was.with_value(|w| f(w))).copied();
+            by(&|w| w == on).or_else(|| by(&|w| on.contains(w)))
+        });
+        if let Some(c) = c {
+            self.tab.set(c.n);
+        }
+    }
+
+    /// Une seule machine, sauf pour un template.
+    fn machine(self) -> String {
+        if self.mode.with(|m| matches!(m, Mode::Template(_))) { String::new() } else { self.host.get() }
+    }
+
+    /// Le dossier de la stack sur la machine, quand il est certain.
+    fn home(self) -> Option<String> {
+        let name = self.name.with(|n| n.trim().to_owned());
+        let roots = roots_of(self.a, &self.machine());
+        let sure = roots.len() == 1 || self.mode.with(|m| *m == Mode::New);
+        roots.first().filter(|_| sure && valid_name(&name)).map(|r| format!("{}/{name}", r.trim_end_matches('/')))
     }
 
     /// Le YAML vient de changer : les cases suivent.
@@ -629,6 +667,9 @@ impl Ed {
                 self.adopt.update(Vec::clear);
                 self.auto.set_value(false);
                 self.mode.set(Mode::Stack);
+                if let Some(p) = self.pane.get_value() {
+                    p.key.set(key_of(&id, &name));
+                }
                 self.step.set(Step::Done(j["result"]["warn"].as_str().map(str::to_owned)));
             }
             Err(e) => {
@@ -705,7 +746,15 @@ pub fn container(a: App, machine: String, name: String) {
     read(a, Mode::Adopt, machine, name.clone(), Some(name));
 }
 
+/// La même config ne s'ouvre qu'une fois.
+fn key_of(machine: &str, name: &str) -> String {
+    format!("docker/{machine}/{name}")
+}
+
 fn read(a: App, mode: Mode, machine: String, name: String, on: Option<String>) {
+    if crate::win::front(a, &key_of(&machine, &name), on.clone()) {
+        return;
+    }
     a.run(async move {
         if !able(a, &machine) {
             return Err(
@@ -723,15 +772,8 @@ fn read(a: App, mode: Mode, machine: String, name: String, on: Option<String>) {
         e.lost.set_value(all("lost"));
         e.adopt.set(free(|| all("containers").into_iter().map(|c| (c, RwSignal::new(false))).collect()));
         e.yaml_changed();
-        // L'onglet du docker cliqué : par son nom, ou parce que le sien le contient.
         if let Some(on) = on {
-            let c = e.cells.with_untracked(|l| {
-                let by = |f: &dyn Fn(&str) -> bool| l.iter().find(|c| c.was.with_value(|w| f(w))).copied();
-                by(&|w| w == on).or_else(|| by(&|w| on.contains(w)))
-            });
-            if let Some(c) = c {
-                e.tab.set(c.n);
-            }
+            e.pick(&on);
         }
         show(e);
         Ok(())
@@ -739,6 +781,11 @@ fn read(a: App, mode: Mode, machine: String, name: String, on: Option<String>) {
 }
 
 // --- écran -------------------------------------------------------------------------
+
+/// Identifiant d'un élément de cette fenêtre-ci.
+fn own(e: Ed, id: &str) -> String {
+    format!("{id}-{}", e.n)
+}
 
 fn input(label: &'static str, v: Text, hint: &'static str, on: impl Fn() + 'static) -> impl IntoView {
     view! { <label class="field"><span>{label}</span><input prop:value=v placeholder=hint autocomplete="off" spellcheck="false" on:input:target=move |e| { v.set(e.target().value()); on(); } /></label> }
@@ -752,14 +799,15 @@ fn section(
     e: Ed,
     c: Cells,
     title: &'static str,
-    help: &'static str,
+    help: AnyView,
     add: &'static str,
     l: RwSignal<Vec<Line>>,
     cells: fn(Ed, Cells, Line) -> AnyView,
+    more: AnyView,
 ) -> impl IntoView {
     view! {
         <section class="part-of">
-            <div class="row between"><h3>{title}</h3><button type="button" on:click=move |_| l.update(|l| l.push(free(|| Line::new("", "", false, "", ""))))>{add}</button></div>
+            <div class="row between"><h3>{title}</h3><span class="row tight">{more}<button type="button" on:click=move |_| l.update(|l| l.push(free(|| Line::new("", "", false, "", ""))))>{add}</button></span></div>
             <p class="small muted">{help}</p>
             <For each=move || l.get() key=|r| r.n let(r)>
                 <div class="line">{if r.raw.with_value(String::is_empty) { cells(e, c, r) } else { view! { <code class="grow">{r.raw.get_value()}</code><span class="muted small">{t("se change dans le YAML", "changed in the YAML")}</span> }.into_any() }}
@@ -832,12 +880,12 @@ fn cells(e: Ed, c: Cells) -> AnyView {
     }
     view! {
         <div class="two"><div class="with-file">{input(t("Image Docker", "Docker image"), c.image, "louislam/uptime-kuma:1", move || e.image_changed(c))}
-            {move || (!e.mode.with(|m| matches!(m, Mode::Template(_)))).then(|| view! { <label class="btn pickfile">{t("Fichier .tar", ".tar file")}<input type="file" id="tar" accept=".tar,.tar.gz,.tgz" title=t("Prendre l'image dans un fichier de ton PC, au lieu d'Internet", "Take the image from a file on your PC, instead of the Internet") on:change:target=move |x| { image_file(e, c, "tar"); x.target().set_value(""); } /></label> })}</div>
+            {move || (!e.mode.with(|m| matches!(m, Mode::Template(_)))).then(|| view! { <label class="btn pickfile">{t("Fichier .tar", ".tar file")}<input type="file" id=own(e, "tar") accept=".tar,.tar.gz,.tgz" title=t("Prendre l'image dans un fichier de ton PC, au lieu d'Internet", "Take the image from a file on your PC, instead of the Internet") on:change:target=move |x| { image_file(e, c, &own(e, "tar")); x.target().set_value(""); } /></label> })}</div>
             <label class="field"><span>{t("Nom du docker", "Container name")}</span><input prop:value=c.name autocomplete="off" spellcheck="false" on:input:target=move |x| { let v = x.target().value(); c.auto.set_value(v.is_empty()); c.name.set(v.clone()); e.rename(c, v.trim()); } /></label></div>
         {tar(e, c)}
-        {section(e, c, "Ports", t("Le port de la machine mène au port du conteneur.", "The machine port leads to the container port."), t("+ Port", "+ Port"), c.ports, ports)}
-        {section(e, c, t("Dossiers", "Folders"), t("Ce que le docker garde sur la machine.", "What the container keeps on the machine."), t("+ Dossier", "+ Folder"), c.folders, folders)}
-        {section(e, c, "Variables", t("« Cacher » : la valeur est gardée par la machine, et ne se relit plus d'ici.", "\"Hide\": the value is kept by the machine, and can no longer be read from here."), t("+ Variable", "+ Variable"), c.vars, vars)}
+        {section(e, c, "Ports", t("Le port de la machine mène au port du conteneur.", "The machine port leads to the container port.").into_any(), t("+ Port", "+ Port"), c.ports, ports, ().into_any())}
+        {section(e, c, t("Dossiers", "Folders"), view! { {t("Ce que le docker garde sur la machine.", "What the container keeps on the machine.")}{move || e.home().map(|d| view! { " "{t("Ici, « ./ » est le dossier ", "Here, \"./\" is the folder ")}<code>{d}</code>"." })} }.into_any(), t("+ Dossier", "+ Folder"), c.folders, folders, term_button(e.a, Signal::derive(move || e.machine()), t("Vérifier dans le terminal", "Check in the terminal")).into_any())}
+        {section(e, c, "Variables", t("« Cacher » : la valeur est gardée par la machine, et ne se relit plus d'ici.", "\"Hide\": the value is kept by the machine, and can no longer be read from here.").into_any(), t("+ Variable", "+ Variable"), c.vars, vars, ().into_any())}
         <section class="part-of"><h3>{t("Limites", "Limits")}</h3>
             <label class="field"><span>{t("Redémarrer tout seul", "Restart by itself")}</span><select prop:value=c.restart on:change:target=move |x| { c.restart.set(x.target().value()); on(); }>{l.into_iter().map(|(k, n)| { let k2 = k.clone(); view! { <option value=k selected=move || c.restart.with_untracked(|r| *r == k2)>{n}</option> } }).collect_view()}</select></label>
             <div class="two">{input(t("Cœurs au plus", "Cores at most"), c.cpus, t("sans limite, sinon 1.5", "no limit, or 1.5"), on)}{input(t("Mémoire au plus", "Memory at most"), c.memory, t("sans limite, sinon 512m", "no limit, or 512m"), on)}</div></section>
@@ -852,9 +900,9 @@ fn yaml(e: Ed) -> impl IntoView {
         (1..=lines.get()).map(|i| view! { <span class:bad={bad == Some(i)}>{i}</span> }).collect_view()
     };
     view! {
-        <div class="yaml"><div class="gut" id="gut" aria-hidden="true">{numbers}</div>
-            <textarea id="yaml" wrap="off" spellcheck="false" autocomplete="off" aria-label="YAML" prop:value=e.text
-                on:scroll:target=move |x| if let Some(g) = document().get_element_by_id("gut") { g.set_scroll_top(x.target().scroll_top()) }
+        <div class="yaml"><div class="gut" id=own(e, "gut") aria-hidden="true">{numbers}</div>
+            <textarea id=own(e, "yaml") wrap="off" spellcheck="false" autocomplete="off" aria-label="YAML" prop:value=e.text
+                on:scroll:target=move |x| if let Some(g) = document().get_element_by_id(&own(e, "gut")) { g.set_scroll_top(x.target().scroll_top()) }
                 on:input:target=move |x| { e.text.set(x.target().value()); e.yaml_changed(); }
                 on:change=move |_| e.conceal()></textarea></div>
         {move || e.fault.get().map(|(l, w)| view! { <p class="note bad" role="status">{format!("{} {l} : {}", t("Ligne", "Line"), why(w))}</p> })}
@@ -866,13 +914,14 @@ const TARS: [&str; 3] = [".tar", ".tar.gz", ".tgz"];
 /// Fichier compose, ou image `.tar` pour le docker affiché.
 fn picked(e: Ed) {
     let a = e.a;
-    let (n, z) = (js::file_name("blob").to_lowercase(), js::file_size("blob"));
+    let id = own(e, "blob");
+    let (n, z) = (js::file_name(&id).to_lowercase(), js::file_size(&id));
     if n.is_empty() {
         return;
     }
     if TARS.iter().any(|x| n.ends_with(x)) {
         if let Some(c) = untrack(move || e.now()) {
-            image_file(e, c, "blob");
+            image_file(e, c, &id);
         }
         return;
     }
@@ -882,7 +931,7 @@ fn picked(e: Ed) {
     if z > 65536.0 {
         return a.say(t("Ce fichier est trop gros pour un compose.", "This file is too big for a compose file."));
     }
-    js::file_keep("blob", "compose");
+    js::file_keep(&id, "compose");
     a.run(async move {
         let y = js::text(js::file_text("compose").await)?;
         js::file_drop("compose");
@@ -894,7 +943,7 @@ fn picked(e: Ed) {
 }
 
 /// L'image de ce docker vient d'un fichier : son nom va dans la case et le YAML.
-fn image_file(e: Ed, c: Cells, from: &'static str) {
+fn image_file(e: Ed, c: Cells, from: &str) {
     let a = e.a;
     let Some(x) = keep_tar(a, from) else { return };
     a.run(async move {
@@ -1018,57 +1067,72 @@ fn show(e: Ed) {
             e.holes().into_iter().filter(|h| !own.contains(&h.0) && valid_env_key(&h.0)).collect::<Vec<_>>()
         })
     });
-    open_modal(a, move || {
-        let l = l.clone();
-        let title = move || match e.mode.get() {
-            Mode::New => t("Nouveau docker", "New container").to_owned(),
-            Mode::Template(None) => t("Nouveau template", "New template").to_owned(),
-            Mode::Template(_) => format!("Template {}", e.name.get()),
-            _ => format!("{} {}", t("Config de", "Settings of"), e.name.get()),
-        };
-        view! {
-            <div class="tpl-head">{x_head(title, move || a.close())}</div>
-            {(is(Mode::New) && !tpl()).then(|| missing(a)).flatten().map(|w| view! { <p class="note">{w}</p> })}
-            {move || (!tpl()).then(|| blocked(a, &e.host.get()).map(|w| view! { <p class="note bad">{w}</p> }))}
-            {move || is(Mode::Adopt).then(|| view! { <div class="note" id="adopt"><b>{t("Lancé à la main. ", "Started by hand. ")}</b>{t("Pour le changer d'ici, il est recréé avec la même config, et ses dossiers restent. Si le nouveau ne démarre pas, l'ancien revient.", "To change it from here, it is recreated with the same settings, and its folders stay. If the new one does not start, the old one comes back.")}
-                {e.adopt.get().into_iter().map(|(n, ok)| check(format!("{} « {n} »", t("D'accord pour remplacer", "OK to replace")), ok)).collect_view()}
-                {e.lost.with_value(|l| (!l.is_empty()).then(|| view! { <p class="small">{t("Ne sera pas gardé : ", "Will not be kept: ")}{l.join(" ; ")}</p> }))}</div> })}
-            <div class="tpl ed">
-                <div class="side-by">
-                    <div class="row between"><h3>"YAML"</h3><span class="row tight">
-                        <label class="btn pickfile">{t("Importer", "Import")}<input type="file" id="blob" accept=".yml,.yaml,.txt,.tar,.tar.gz,.tgz" title=t("Un compose (.yml) ou une image Docker (.tar)", "A compose file (.yml) or a Docker image (.tar)") on:change:target=move |x| { picked(e); x.target().set_value(""); } /></label>
-                        <button type="button" on:click=move |_| spawn_local(async move { let _ = js::copy(&e.text.get_untracked()).await; a.say(t("Copié", "Copied")); })>{t("Copier", "Copy")}</button></span></div>
-                    {yaml(e)}
-                    {move || (!risky.with(Vec::is_empty)).then(|| view! { <div class="note bad" role="alert"><b>{t("À vérifier : ", "Check this: ")}</b>{risky.get().join(", ")}</div> })}
-                </div>
-                <div>
-                    <div class="two">
-                        <label class="field"><span>{move || if tpl() { t("Nom du template", "Template name") } else { t("Nom de la stack", "Stack name") }}</span><input id="stack" prop:value=e.name autocomplete="off" spellcheck="false" placeholder="mon-app" disabled=move || is(Mode::Stack) on:input:target=move |x| { let v = x.target().value(); e.auto.set_value(v.is_empty()); e.name.set(v); } /></label>
-                        {move || if tpl() { field(t("Description", "Description"), e.about, "text", "").into_any() } else if is(Mode::New) { select("Machine", e.host, l.clone()).into_any() } else { view! { <label class="field"><span>"Machine"</span><input disabled=true prop:value=a.machine(&e.host.get()).map(|m| text_of(&m["name"])) /></label> }.into_any() }}
+    let title = move || match e.mode.get() {
+        Mode::New => t("Nouveau docker", "New container").to_owned(),
+        Mode::Template(None) => t("Nouveau template", "New template").to_owned(),
+        Mode::Template(_) => format!("Template {}", e.name.get()),
+        _ => format!("{} {}", t("Config de", "Settings of"), e.name.get()),
+    };
+    let key =
+        if matches!(e.mode.get_untracked(), Mode::Stack | Mode::Adopt) { key_of(&e.host.get_untracked(), &e.name.get_untracked()) } else { String::new() };
+    crate::win::open(
+        a,
+        key,
+        title,
+        move || e.machine(),
+        false,
+        move |p| {
+            e.pane.set_value(Some(p));
+            // Un autre docker de la même stack, cliqué dans la liste : son onglet.
+            Effect::new(move |_| {
+                if let Some(on) = p.part.get() {
+                    e.pick(&on);
+                }
+            });
+            let l = l.clone();
+            view! {
+                {(is(Mode::New) && !tpl()).then(|| missing(a)).flatten().map(|w| view! { <p class="note">{w}</p> })}
+                {move || (!tpl()).then(|| blocked(a, &e.host.get()).map(|w| view! { <p class="note bad">{w}</p> }))}
+                {move || is(Mode::Adopt).then(|| view! { <div class="note" id="adopt"><b>{t("Lancé à la main. ", "Started by hand. ")}</b>{t("Pour le changer d'ici, il est recréé avec la même config, et ses dossiers restent. Si le nouveau ne démarre pas, l'ancien revient.", "To change it from here, it is recreated with the same settings, and its folders stay. If the new one does not start, the old one comes back.")}
+                    {e.adopt.get().into_iter().map(|(n, ok)| check(format!("{} « {n} »", t("D'accord pour remplacer", "OK to replace")), ok)).collect_view()}
+                    {e.lost.with_value(|l| (!l.is_empty()).then(|| view! { <p class="small">{t("Ne sera pas gardé : ", "Will not be kept: ")}{l.join(" ; ")}</p> }))}</div> })}
+                <div class="tpl ed">
+                    <div class="side-by">
+                        <div class="row between"><h3>"YAML"</h3><span class="row tight">
+                            <label class="btn pickfile">{t("Importer", "Import")}<input type="file" id=own(e, "blob") accept=".yml,.yaml,.txt,.tar,.tar.gz,.tgz" title=t("Un compose (.yml) ou une image Docker (.tar)", "A compose file (.yml) or a Docker image (.tar)") on:change:target=move |x| { picked(e); x.target().set_value(""); } /></label>
+                            <button type="button" on:click=move |_| spawn_local(async move { let _ = js::copy(&e.text.get_untracked()).await; a.say(t("Copié", "Copied")); })>{t("Copier", "Copy")}</button></span></div>
+                        {yaml(e)}
+                        {move || (!risky.with(Vec::is_empty)).then(|| view! { <div class="note bad" role="alert"><b>{t("À vérifier : ", "Check this: ")}</b>{risky.get().join(", ")}</div> })}
                     </div>
-                    {move || if tpl() { area(t("À ouvrir dans le pare-feu, une ligne par règle (rappelé à l'installation)", "To open in the firewall, one rule per line (shown again when installing)"), e.notes).into_any() } else { e.notes.with(|n| (!n.is_empty()).then(|| view! { <div class="note"><b>{t("À ouvrir dans le pare-feu :", "To open in the firewall:")}</b>{n.lines().map(|l| view! { <div>{l.to_owned()}</div> }).collect_view()}</div> })).into_any() }}
-                    <div class="tabs">{move || { let one = e.cells.with(Vec::len) < 2; e.cells.get().into_iter().map(|c| view! { <button type="button" class:on=move || e.now().is_some_and(|x| x.n == c.n) class:off=one on:click=move |_| e.tab.set(c.n)>{c.name}</button> }).collect_view() }}
-                        <button type="button" disabled=move || e.fault.with(Option::is_some) on:click=move |_| {
-                            let n = (2..).map(|i| format!("app{i}")).find(|n| e.cells.with_untracked(|l| l.iter().all(|c| c.was.with_value(|w| w != n)))).unwrap_or_default();
-                            if let Some(y) = e.text.with_untracked(|x| service::add(x, &n)) { e.auto.set_value(false); e.text.set(y); e.yaml_changed(); if let Some(c) = e.cells.with_untracked(|l| l.last().copied()) { c.auto.set_value(true); e.tab.set(c.n); } }
-                        }>{t("+ Docker dans cette stack", "+ Container in this stack")}</button>
-                        {move || (e.cells.with(Vec::len) > 1).then(|| view! { <button type="button" class="link push" on:click=move |_| if let Some(c) = untrack(move || e.now()) && let Some(y) = e.text.with_untracked(|x| service::remove(x, &c.was.get_value())) { e.text.set(y); e.yaml_changed(); }>{t("Enlever ce docker", "Remove this container")}</button> })}</div>
-                    <fieldset disabled=move || e.fault.with(Option::is_some)>
-                        <For each=move || e.now() key=|c| c.n let(c)>{cells(e, c)}</For>
-                        {move || (!loose.with(Vec::is_empty)).then(|| view! { <section class="part-of"><h3>{t("Autres valeurs du YAML", "Other values in the YAML")}</h3>
-                            {loose.get().into_iter().map(|(k, d)| view! { <div class="line"><code class="grow">{k.clone()}{(!d.is_empty()).then(|| format!(" = {d}"))}</code>{hidden(e, k, t("Valeur", "Value"))}</div> }).collect_view()}</section> })}
-                    </fieldset>
+                    <div>
+                        <div class="two">
+                            <label class="field"><span>{move || if tpl() { t("Nom du template", "Template name") } else { t("Nom de la stack", "Stack name") }}</span><input id="stack" prop:value=e.name autocomplete="off" spellcheck="false" placeholder="mon-app" disabled=move || is(Mode::Stack) on:input:target=move |x| { let v = x.target().value(); e.auto.set_value(v.is_empty()); e.name.set(v); } /></label>
+                            {move || if tpl() { field(t("Description", "Description"), e.about, "text", "").into_any() } else if is(Mode::New) { select("Machine", e.host, l.clone()).into_any() } else { view! { <label class="field"><span>"Machine"</span><input disabled=true prop:value=a.machine(&e.host.get()).map(|m| text_of(&m["name"])) /></label> }.into_any() }}
+                        </div>
+                        {move || if tpl() { area(t("À ouvrir dans le pare-feu, une ligne par règle (rappelé à l'installation)", "To open in the firewall, one rule per line (shown again when installing)"), e.notes).into_any() } else { e.notes.with(|n| (!n.is_empty()).then(|| view! { <div class="note"><b>{t("À ouvrir dans le pare-feu :", "To open in the firewall:")}</b>{n.lines().map(|l| view! { <div>{l.to_owned()}</div> }).collect_view()}</div> })).into_any() }}
+                        <div class="tabs">{move || { let one = e.cells.with(Vec::len) < 2; e.cells.get().into_iter().map(|c| view! { <button type="button" class:on=move || e.now().is_some_and(|x| x.n == c.n) class:off=one on:click=move |_| e.tab.set(c.n)>{c.name}</button> }).collect_view() }}
+                            <button type="button" disabled=move || e.fault.with(Option::is_some) on:click=move |_| {
+                                let n = (2..).map(|i| format!("app{i}")).find(|n| e.cells.with_untracked(|l| l.iter().all(|c| c.was.with_value(|w| w != n)))).unwrap_or_default();
+                                if let Some(y) = e.text.with_untracked(|x| service::add(x, &n)) { e.auto.set_value(false); e.text.set(y); e.yaml_changed(); if let Some(c) = e.cells.with_untracked(|l| l.last().copied()) { c.auto.set_value(true); e.tab.set(c.n); } }
+                            }>{t("+ Docker dans cette stack", "+ Container in this stack")}</button>
+                            {move || (e.cells.with(Vec::len) > 1).then(|| view! { <button type="button" class="link push" on:click=move |_| if let Some(c) = untrack(move || e.now()) && let Some(y) = e.text.with_untracked(|x| service::remove(x, &c.was.get_value())) { e.text.set(y); e.yaml_changed(); }>{t("Enlever ce docker", "Remove this container")}</button> })}</div>
+                        <fieldset disabled=move || e.fault.with(Option::is_some)>
+                            <For each=move || e.now() key=|c| c.n let(c)>{cells(e, c)}</For>
+                            {move || (!loose.with(Vec::is_empty)).then(|| view! { <section class="part-of"><h3>{t("Autres valeurs du YAML", "Other values in the YAML")}</h3>
+                                {loose.get().into_iter().map(|(k, d)| view! { <div class="line"><code class="grow">{k.clone()}{(!d.is_empty()).then(|| format!(" = {d}"))}</code>{hidden(e, k, t("Valeur", "Value"))}</div> }).collect_view()}</section> })}
+                        </fieldset>
+                    </div>
                 </div>
-            </div>
-            <div class="tpl-foot">{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| a.close()>{t("Fermer", "Close")}</button><span class="row">
-                {move || if tpl() { view! {
-                    {button(t("Enregistrer", "Save"), "primary", move || e.save_template())}
-                }.into_any() } else { let wait = matches!(e.step.get(), Step::Work(_)); view! {
-                    {button(t("Garder comme template", "Keep as a template"), "", move || e.save_template())}
-                    {(!wait).then(|| button(if is(Mode::New) { t("Installer", "Install") } else { t("Appliquer et redémarrer", "Apply and restart") }, "primary", move || e.apply(false)))}
-                }.into_any() }}</span></div></div>
-        }
-    });
+                <div class="tpl-foot">{status(e.step, e.out, move || e.apply(true))}<div class="row between"><button type="button" on:click=move |_| p.close(a)>{t("Fermer", "Close")}</button><span class="row">
+                    {move || if tpl() { view! {
+                        {button(t("Enregistrer", "Save"), "primary", move || e.save_template())}
+                    }.into_any() } else { let wait = matches!(e.step.get(), Step::Work(_)); view! {
+                        {button(t("Garder comme template", "Keep as a template"), "", move || e.save_template())}
+                        {(!wait).then(|| button(if is(Mode::New) { t("Installer", "Install") } else { t("Appliquer et redémarrer", "Apply and restart") }, "primary", move || e.apply(false)))}
+                    }.into_any() }}</span></div></div>
+            }
+        },
+    );
 }
 
 // --- templates ---------------------------------------------------------------------

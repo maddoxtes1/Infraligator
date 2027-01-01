@@ -7,6 +7,7 @@ use crate::js;
 use crate::parts::arr;
 use crate::text::{explain, t, word};
 use crate::widgets::{Text, button, check, field, free, open_modal, sleep, x_head};
+use crate::win::Pane;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
@@ -141,6 +142,16 @@ struct New {
     pve: RwSignal<Option<i64>>,
     /// (code seul, adresse du plugin Unraid une fois publié)
     plug: RwSignal<(String, Option<String>)>,
+    /// Sa fenêtre, une fois ouverte.
+    pane: StoredValue<Option<Pane>>,
+}
+
+impl New {
+    fn close(self, a: App) {
+        if let Some(p) = self.pane.get_value() {
+            p.close(a);
+        }
+    }
 }
 
 /// `kind` : le système choisi (voir `systems`). `vm` : VM Proxmox déjà choisie.
@@ -164,6 +175,7 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             err: RwSignal::new(None),
             seen: RwSignal::new("absent"),
             plug: RwSignal::new(Default::default()),
+            pane: StoredValue::new(None),
         };
         // Choisir une VM remplit le nom et l'adresse : inutile sans Proxmox relié.
         let (from, any) = (RwSignal::new(false), a.view.with_untracked(|v| arr(&v["integrations"]).any(|i| i["type"] == "proxmox")) && vm.is_none());
@@ -178,13 +190,21 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
                 auto.set_value(v);
             }
         });
-        open_modal(a, move || {
-            view! {
-                <div class="tpl-head one-col">{x_head(t("Ajouter une machine", "Add a machine"), move || a.close())}</div>
-                {move || (any && n.cmd.with(Option::is_none)).then(|| view! { <div class="tabs">{[(false, t("Par son adresse", "By its address")), (true, t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || from.get() == k on:click=move |_| from.set(k)>{n}</button> }).collect_view()}</div> })}
-                {move || if from.get() { guests(a, n, from).into_any() } else { steps(a, n).into_any() }}
-            }
-        });
+        // Pas encore dans le dashboard : elle n'a pas de terminal à ouvrir d'ici.
+        crate::win::open(
+            a,
+            String::new(),
+            || t("Ajouter une machine", "Add a machine").to_owned(),
+            String::new,
+            true,
+            move |p| {
+                n.pane.set_value(Some(p));
+                view! {
+                    {move || (any && n.cmd.with(Option::is_none)).then(|| view! { <div class="tabs">{[(false, t("Par son adresse", "By its address")), (true, t("Depuis Proxmox", "From Proxmox"))].map(|(k, n)| view! { <button type="button" class:on=move || from.get() == k on:click=move |_| from.set(k)>{n}</button> }).collect_view()}</div> })}
+                    {move || if from.get() { guests(a, n, from).into_any() } else { steps(a, n).into_any() }}
+                }
+            },
+        );
     });
 }
 
@@ -216,14 +236,23 @@ pub fn on_proxmox(a: App, i: &Value) {
             err: RwSignal::new(None),
             seen: RwSignal::new("absent"),
             plug: RwSignal::new(Default::default()),
+            pane: StoredValue::new(None),
         };
-        open_modal(a, move || {
-            view! {
-                <div class="tpl-head one-col">{x_head(t("Agent sur Proxmox", "Agent on Proxmox"), move || a.close())}</div>
-                <p class="note">{t("Il lit seulement la charge, la mémoire et les disques de ce serveur. Aucune action ni aucun terminal n'est possible par lui, même si le dashboard est piraté.", "It only reads this server's load, memory and disks. No action and no terminal is possible through it, even if the dashboard is hacked.")}</p>
-                {steps(a, n)}
-            }
-        });
+        let key = format!("pve/{}", i["id"]);
+        crate::win::open(
+            a,
+            key,
+            || t("Agent sur Proxmox", "Agent on Proxmox").to_owned(),
+            String::new,
+            true,
+            move |p| {
+                n.pane.set_value(Some(p));
+                view! {
+                    <p class="note">{t("Il lit seulement la charge, la mémoire et les disques de ce serveur. Aucune action ni aucun terminal n'est possible par lui, même si le dashboard est piraté.", "It only reads this server's load, memory and disks. No action and no terminal is possible through it, even if the dashboard is hacked.")}</p>
+                    {steps(a, n)}
+                }
+            },
+        );
     });
 }
 
@@ -306,7 +335,7 @@ fn guests(a: App, n: New, from: RwSignal<bool>) -> impl IntoView {
     let empty = l.is_empty();
     view! {
         <p class="muted">{t("Choisis une VM ou un conteneur qui existe déjà. Son nom et, si possible, son adresse se remplissent tout seuls.", "Pick a VM or container that already exists. Its name and, if possible, its address fill in by themselves.")}</p>
-        {(!any).then(|| view! { <p class="note">{t("Aucun Proxmox n'est relié. ", "No Proxmox is connected. ")}<button type="button" class="link" on:click=move |_| crate::pages::edit_instance(a, None, "proxmox")>{t("Relier un Proxmox", "Connect a Proxmox")}</button></p> })}
+        {(!any).then(|| view! { <p class="note">{t("Aucun Proxmox n'est relié. ", "No Proxmox is connected. ")}<button type="button" class="link" on:click=move |_| { n.close(a); crate::pages::edit_instance(a, None, "proxmox") }>{t("Relier un Proxmox", "Connect a Proxmox")}</button></p> })}
         {(any && empty).then(|| view! { <p class="note">{t("Toutes tes VM sont déjà dans le dashboard.", "All your VMs are already in the dashboard.")}</p> })}
         <div class="grid shelf">{l.into_iter().map(|(i, g)| {
             let (vm, name, ip) = (g["vmid"].as_i64().unwrap_or(0), text_of(&g["name"]), text_of(&g["ip"]));
@@ -316,6 +345,7 @@ fn guests(a: App, n: New, from: RwSignal<bool>) -> impl IntoView {
                 <div class="row foot"><button type="button" class="primary" aria-label=format!("{} {label}", t("Choisir", "Pick")) on:click=move |_| {
                     // Un pare-feu n'a pas d'agent : il a son propre chemin.
                     if kind_of(&g) == "opnsense" {
+                        n.close(a);
                         return crate::pages::wall_from(a, i, &g);
                     }
                     choose(n, i, &g);
@@ -363,7 +393,7 @@ fn steps(a: App, n: New) -> impl IntoView {
             })}
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
-            <div class="tpl-foot row between"><button type="button" on:click=move |_| a.close()>{t("Annuler", "Cancel")}</button>{button(t("Créer la commande", "Create the command"), "primary", move || create(a, n))}</div>
+            <div class="tpl-foot row between"><button type="button" on:click=move |_| n.close(a)>{t("Annuler", "Cancel")}</button>{button(t("Créer la commande", "Create the command"), "primary", move || create(a, n))}</div>
         })}
         {move || (at.get() == 2).then(|| view! {
             <section class="stage"><h3>{t("Lance cette commande sur la machine", "Run this command on the machine")}</h3>
@@ -392,7 +422,7 @@ fn steps(a: App, n: New) -> impl IntoView {
                 <p class="small">{t("La machine affiche aussi un code dans son terminal. S'ils sont différents, quelqu'un intercepte la connexion.", "The machine also shows a code in its terminal. If they differ, someone is intercepting the connection.")}</p>
                 <div class="code" id="pair">{c}</div>
                 <div class="row between">
-                    {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; a.close(); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
+                    {button(t("Ils sont différents", "They differ"), "danger", move || async move { a.config("POST", &format!("/api/machines/{}/confirm", n.id.get_untracked()), json!({"ok": false})).await?; n.close(a); a.say(t("Enrôlement annulé. Lance aussi « infra-agent uninstall » sur la machine.", "Enrolment cancelled. Also run \"infra-agent uninstall\" on the machine.")); Ok(()) })}
                     {button(t("Ils sont identiques", "They match"), "primary", move || confirm(a, n))}
                 </div></section>
         })}
@@ -433,8 +463,8 @@ fn watch(a: App, n: New) {
     spawn_local(async move {
         let id = n.id.get_untracked();
         for _ in 0..400 {
-            // Fenêtre fermée, ou une autre ouverte à la place.
-            if a.modal.with_untracked(Option::is_none) || js_gone() {
+            // Fenêtre fermée. Réduite, elle guette encore.
+            if !n.pane.get_value().is_some_and(|p| p.alive(a)) {
                 return;
             }
             match a.get(&format!("/api/machines/{id}/waiting")).await {
@@ -449,7 +479,13 @@ fn watch(a: App, n: New) {
                     }
                     if s == "ready" {
                         match a.config("POST", &format!("/api/machines/{id}/connect"), json!({})).await {
-                            Ok(r) => n.code.set(Some(text_of(&r["code"]))),
+                            Ok(r) => {
+                                n.code.set(Some(text_of(&r["code"])));
+                                // Réduite entre-temps : les codes sont à comparer maintenant.
+                                if let Some(p) = n.pane.get_value() {
+                                    p.show();
+                                }
+                            }
                             Err(e) => n.err.set(Some(explain(&e))),
                         }
                         return;
@@ -461,11 +497,6 @@ fn watch(a: App, n: New) {
             sleep(2000).await;
         }
     });
-}
-
-/// La commande n'est plus à l'écran : inutile de continuer à guetter.
-fn js_gone() -> bool {
-    document().get_element_by_id("enroll").is_none()
 }
 
 async fn confirm(a: App, n: New) -> Res<()> {
@@ -480,6 +511,7 @@ async fn confirm(a: App, n: New) -> Res<()> {
         let b = json!({"name": n.name.get_untracked(), "ssh_port": 22, "thresholds": {}, "host_instance": i, "vmid": vm, "group_id": null});
         a.config("PATCH", &format!("/api/machines/{id}"), b).await?;
     }
+    n.close(a);
     a.go(&format!("/machines/{id}"));
     Ok(())
 }

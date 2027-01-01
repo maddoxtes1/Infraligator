@@ -201,7 +201,8 @@ fn waiting(again: impl Fn() + Copy + Send + 'static, label: &'static str) -> imp
             <p><b>{t("En attente de ta passkey…", "Waiting for your passkey…")}</b>" "{t("Réponds dans la fenêtre de ton navigateur ou de ton gestionnaire de mots de passe.", "Answer in the window from your browser or your password manager.")}</p>
             {move || slow.get().then(|| view! {
                 <p>{t("Rien ne s'ouvre ? Ton gestionnaire (Bitwarden, Vaultwarden…) a sans doute perdu le lien avec cette page, ouverte depuis un moment. Recharge-la, puis recommence.", "Nothing opens? Your password manager (Bitwarden, Vaultwarden…) has probably lost its link with this page, open for a while. Reload it, then start again.")}
-                    {(!a.terms.with(Vec::is_empty)).then(|| t(" Les terminaux ouverts seront fermés.", " Open terminals will be closed."))}</p>
+                    {(!a.terms.with(Vec::is_empty)).then(|| t(" Les terminaux ouverts seront fermés.", " Open terminals will be closed."))}
+                    {(!a.panes.with(Vec::is_empty)).then(|| t(" Ce qui n'est pas enregistré dans les fenêtres de config sera perdu.", " Anything not saved in the settings windows will be lost."))}</p>
                 <div class="row"><button type="button" on:click=move |_| { let _ = window().location().reload(); }>{t("Recharger la page", "Reload the page")}</button>
                     <button type="button" class="link" on:click=move |_| again()>{label}</button></div>
             })}

@@ -30,6 +30,7 @@ mod tower;
 mod unraid;
 mod versions;
 mod widgets;
+mod win;
 
 use crate::core::{App, call};
 use crate::text::{set_lang, t};
