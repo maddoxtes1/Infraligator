@@ -34,6 +34,8 @@ pub struct Args {
     pub force: bool,
     /// Compte du terminal web, à préparer en même temps.
     pub terminal: Option<String>,
+    /// Installer aussi Docker, s'il manque.
+    pub docker: bool,
     /// Faux dans les tests : n'installe ni utilisateur ni service.
     pub system: bool,
 }
@@ -67,13 +69,22 @@ pub async fn run(a: Args) -> Result<(), BoxError> {
     if a.system && install::detect() == Mode::Proxmox && a.mode != Mode::Proxmox {
         return Err("ici c'est un Proxmox : dans le dashboard, ouvre la « Config » de ce Proxmox, puis « Ajouter l'agent »".into());
     }
+    if a.system && Path::new("/usr/bin/midclt").exists() {
+        return Err("TrueNAS n'est pas encore pris en charge : il efface à chaque mise à jour ce qu'on y installe. Rien n'a été changé".into());
+    }
     let ca_fp = a.ca.trim_start_matches("SHA256:").to_ascii_lowercase();
     if ca_fp.len() != 64 && a.from.is_some() {
         return Err("empreinte de CA invalide".into());
     }
     if a.system {
+        // Avant le service : il rejoint le groupe de Docker dès son installation.
+        if a.docker
+            && let Err(e) = install::docker_install(a.mode).await
+        {
+            println!("\nDocker laissé de côté : {e}\nLa machine se relie quand même.\n");
+        }
         install::install(a.mode).await?;
-        if matches!(a.mode, Mode::Debian | Mode::Proxmox) {
+        if a.mode.two_parts() || a.mode == Mode::Proxmox {
             // Libère le port si un ancien agent tourne encore (--force).
             crate::exec::run("systemctl", &["stop", "infra-agent.service"], 30).await;
         } else if a.mode == Mode::Unraid {
@@ -286,7 +297,7 @@ impl Session {
         }
         write_atomic(&self.a.etc.join("signers.json"), &serde_json::to_vec_pretty(&signers)?, 0o644)?;
         cfg.save(&self.a.etc.join("config.json"))?;
-        if self.a.system && matches!(self.a.mode, Mode::Debian | Mode::Proxmox) {
+        if self.a.system && (self.a.mode.two_parts() || self.a.mode == Mode::Proxmox) {
             install::own_tls(&self.a.etc)?;
         }
         let code = pair_code(&ca_fp, p["client_fp"].as_str().unwrap_or(""), &x509::fingerprint(&cert));

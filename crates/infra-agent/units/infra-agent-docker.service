@@ -1,0 +1,7 @@
+[Unit]
+Description=infra-agent : rejoint le groupe de Docker
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/infra-agent docker-join --config /etc/infra-agent/config.json

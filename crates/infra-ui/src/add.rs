@@ -11,6 +11,39 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
+/// Les systèmes proposés : (choix, image, nom, type pour l'agent). Entre Linux, le
+/// nom ne sert qu'à se retrouver : l'agent regarde lui-même ce que la machine a.
+/// Sans type : rien à installer, il se relie par son API.
+fn systems() -> [(&'static str, &'static str, &'static str, &'static str); 11] {
+    [
+        ("debian", "l:debian-linux", "Debian", "debian"),
+        ("ubuntu", "l:ubuntu-linux", "Ubuntu", "debian"),
+        ("omv", "", "OpenMediaVault", "debian"),
+        ("fedora", "l:fedora", "Fedora", "linux"),
+        ("rhel", "l:rocky-linux", "Rocky Linux, AlmaLinux, RHEL", "linux"),
+        ("arch", "l:arch-linux", "Arch Linux", "linux"),
+        ("suse", "", "openSUSE", "linux"),
+        ("unraid", "l:unraid", "Unraid", "unraid"),
+        ("proxmox-api", "l:proxmox", "Proxmox", ""),
+        ("opnsense", "l:opnsense", "OPNsense", ""),
+        ("other", "l:linux", t("Autre Linux", "Other Linux"), "other"),
+    ]
+}
+
+/// Le type que l'agent connaît. « proxmox » est déjà un type.
+fn mode_of(choice: &str) -> &'static str {
+    systems().iter().find(|s| s.0 == choice).map_or("proxmox", |s| s.3)
+}
+
+fn plain_linux(choice: &str) -> bool {
+    ["debian", "linux", "other"].contains(&mode_of(choice))
+}
+
+/// Rocky, AlmaLinux et RHEL n'ont pas Docker dans leurs paquets.
+fn offers_docker(choice: &str) -> bool {
+    plain_linux(choice) && choice != "rhel"
+}
+
 // --- machine -----------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -23,6 +56,8 @@ struct New {
     again: RwSignal<bool>,
     /// SSH préparé par la même commande, et avec quel compte.
     ssh: RwSignal<bool>,
+    /// Docker installé par la même commande, s'il manque.
+    docker: RwSignal<bool>,
     who: Text,
     /// VM Proxmox choisie : (instance, numéro, nom).
     vm: RwSignal<Option<(i64, i64, String)>>,
@@ -38,7 +73,7 @@ struct New {
     plug: RwSignal<(String, Option<String>)>,
 }
 
-/// `kind` : `new`, `pve`, ou le type choisi (`debian`, `unraid`, `other`). `vm` : VM Proxmox déjà choisie.
+/// `kind` : `new`, `pve`, ou le système choisi (voir `systems`). `vm` : VM Proxmox déjà choisie.
 pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
     free(|| {
         let s = |v: &str| RwSignal::new(v.to_owned());
@@ -46,10 +81,11 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             id: s(""),
             name: s(""),
             addr: s(""),
-            mode: s(if ["unraid", "other"].contains(&kind) { kind } else { "debian" }),
+            mode: s(if systems().iter().any(|x| x.0 == kind) { kind } else { "debian" }),
             port: s("8130"),
             again: RwSignal::new(false),
             ssh: RwSignal::new(false),
+            docker: RwSignal::new(false),
             who: RwSignal::new("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(None),
@@ -100,6 +136,7 @@ pub fn on_proxmox(a: App, i: &Value) {
             port: s(known("port").unwrap_or_else(|| "8130".into())),
             again: RwSignal::new(old.is_some()),
             ssh: RwSignal::new(false),
+            docker: RwSignal::new(false),
             who: s("infra".into()),
             vm: RwSignal::new(None),
             pve: RwSignal::new(i["id"].as_i64()),
@@ -127,9 +164,21 @@ fn kind_of(g: &Value) -> &'static str {
         "opnsense"
     } else if has(&["unraid"]) {
         "unraid"
-    } else if has(&["alpine", "fedora", "centos", "archlinux", "opensuse", "gentoo", "nixos"]) {
+    } else if has(&["openmediavault", "omv"]) {
+        "omv"
+    } else if has(&["fedora"]) {
+        "fedora"
+    } else if has(&["centos", "rocky", "almalinux", "rhel"]) {
+        "rhel"
+    } else if has(&["archlinux"]) {
+        "arch"
+    } else if has(&["opensuse"]) {
+        "suse"
+    } else if has(&["alpine", "gentoo", "nixos"]) {
         "other"
-    } else if has(&["debian", "ubuntu"]) {
+    } else if has(&["ubuntu"]) {
+        "ubuntu"
+    } else if has(&["debian"]) {
         "debian"
     } else {
         ""
@@ -138,19 +187,23 @@ fn kind_of(g: &Value) -> &'static str {
 
 /// Relier une VM que Proxmox connaît déjà : son type choisit la suite.
 pub fn relate(a: App, i: i64, g: Value) {
-    let kinds = [
-        ("debian", "l:debian-linux", t("Debian ou Ubuntu", "Debian or Ubuntu"), t("Une commande à lancer sur la machine", "One command to run on the machine")),
-        ("unraid", "l:unraid", "Unraid", t("Une commande à lancer dans son terminal", "One command to run in its terminal")),
-        ("opnsense", "l:opnsense", "OPNsense", t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key")),
-        ("other", "", t("Autre Linux", "Other Linux"), t("Une commande à lancer sur la machine", "One command to run on the machine")),
-    ];
+    // Un Proxmox dans une VM se relie comme un autre : par la page Machines.
+    let kinds = systems().into_iter().filter(|s| s.0 != "proxmox-api").map(|(k, img, n, _)| {
+        let how = match k {
+            "unraid" => t("Une commande à lancer dans son terminal", "One command to run in its terminal"),
+            "opnsense" => t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key"),
+            _ => t("Une commande à lancer sur la machine", "One command to run on the machine"),
+        };
+        (k, img, n, how)
+    });
+    let kinds: Vec<_> = kinds.collect();
     let likely = kind_of(&g);
     open_modal(a, move || {
         let g = g.clone();
         view! {
             {x_head(format!("{} {}", t("Relier", "Connect"), text_of(&g["name"])), move || a.close())}
             <p class="muted">{t("Qu'est-ce qui tourne dessus ?", "What runs on it?")}</p>
-            <div class="grid shelf" id="kinds">{kinds.map(|(k, img, n, h)| { let g = g.clone(); view! {
+            <div class="grid shelf" id="kinds">{kinds.clone().into_iter().map(|(k, img, n, h)| { let g = g.clone(); view! {
                 <button type="button" class="part-of pick-kind" class:primary=k == likely data-k=k on:click=move |_| match k {
                     "opnsense" => crate::pages::wall_from(a, i, &g),
                     k => machine(a, k, Some((i, g.clone()))),
@@ -208,19 +261,35 @@ fn steps(a: App, n: New) -> impl IntoView {
             {field(t("Nom affiché", "Display name"), n.name, "text", "Médias")}
             {field(t("Adresse IP", "IP address"), n.addr, "text", "192.0.2.10")}
             <p class="small muted">{t("Celle que le serveur du dashboard peut joindre.", "The one the dashboard's server can reach.")}</p>
-            {n.pve.get_untracked().is_none().then(|| select("Type", n.mode, vec![("debian".into(), t("Linux avec Docker (Debian)", "Linux with Docker (Debian)").into()), ("unraid".into(), "Unraid".into()), ("other".into(), t("Autre Linux", "Other Linux").into())]))}
-            {move || ["debian", "other"].contains(&n.mode.get().as_str()).then(|| view! {
+            {n.pve.get_untracked().is_none().then(|| {
+                // Une VM déjà choisie a son propre chemin vers OPNsense.
+                let vm = n.vm.with_untracked(Option::is_some);
+                select(t("Système", "System"), n.mode, systems().iter().filter(|s| !vm || !s.3.is_empty()).map(|s| (s.0.to_owned(), s.2.to_owned())).collect())
+            })}
+            {move || (mode_of(&n.mode.get()) == "linux").then(|| view! { <p class="small muted">{t("Son pare-feu est souvent fermé au départ : ouvre le port de l'agent, pour l'adresse du dashboard seulement. Les mises à jour du système ne sont pas encore montrées.", "Its firewall is often closed at first: open the agent's port, for the dashboard's address only. System updates are not shown yet.")}</p> })}
+            {move || plain_linux(&n.mode.get()).then(|| view! {
                 {check(t("Installer aussi SSH, pour le terminal du dashboard", "Also install SSH, for the dashboard's terminal"), n.ssh)}
                 {move || n.ssh.get().then(|| view! {
                     {field(t("Compte du terminal", "Terminal account"), n.who, "text", "infra")}
                     <p class="small muted">{t("Le compte est créé s'il n'existe pas, et le serveur SSH installé s'il manque (il faut alors Internet). Aucun mot de passe n'est accepté : seul le dashboard y entre, avec ta clé à chaque fois. « su - » y demande ensuite le mot de passe root.", "The account is created if it does not exist, and the SSH server installed if missing (this needs the Internet). No password is accepted: only the dashboard gets in, with your key each time. \"su -\" then asks for the root password.")}</p>
                 })}
             })}
+            {move || offers_docker(&n.mode.get()).then(|| view! {
+                {check(t("Installer aussi Docker, s'il n'y est pas", "Also install Docker, if it is not there"), n.docker)}
+                {move || n.docker.get().then(|| view! { <p class="small muted">{t("Avec les paquets signés de ton système, sans rien ajouter d'autre. Il faut Internet sur la machine, et quelques minutes. S'il y est déjà, rien n'est touché.", "With your system's own signed packages, adding nothing else. The machine needs the Internet, and a few minutes. If it is already there, nothing is touched.")}</p> })}
+            })}
             <details><summary>{t("Options avancées", "Advanced options")}</summary>
                 {field(t("Identifiant (minuscules, chiffres, tirets)", "Identifier (lowercase, digits, dashes)"), n.id, "text", "medias")}{field("Port", n.port, "number", "8130")}
                 {check(t("Cette machine existe déjà : l'enrôler de nouveau", "This machine already exists: enrol it again"), n.again)}</details>
             </fieldset>
-            {move || n.cmd.with(Option::is_none).then(|| button(t("Créer la commande", "Create the command"), "primary", move || create(a, n)))}
+            {move || n.cmd.with(Option::is_none).then(|| match n.mode.get().as_str() {
+                k @ ("proxmox-api" | "opnsense") => {
+                    let k = if k == "opnsense" { "opnsense" } else { "proxmox" };
+                    view! { <p class="note">{t("Rien à installer dessus : il se relie par son API, avec une clé en lecture seule.", "Nothing to install on it: it connects through its API, with a read-only key.")}</p>
+                        <button type="button" class="primary" on:click=move |_| crate::pages::edit_instance(a, None, k)>{t("Continuer", "Continue")}</button> }.into_any()
+                }
+                _ => button(t("Créer la commande", "Create the command"), "primary", move || create(a, n)).into_any(),
+            })}
         </div><div>
             <section class="part-of"><h3>{t("2. Une seule commande à lancer sur la machine", "2. A single command to run on the machine")}</h3>
             {move || match n.cmd.get() {
@@ -274,8 +343,9 @@ fn plugin(a: App, n: New) -> impl IntoView {
 }
 
 async fn create(a: App, n: New) -> Res<()> {
-    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": n.mode.get_untracked(), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked(),
-        "terminal": if n.ssh.get_untracked() && ["debian", "other"].contains(&n.mode.get_untracked().as_str()) { n.who.get_untracked().trim().to_owned() } else { String::new() }});
+    let b = json!({"id": n.id.get_untracked(), "name": n.name.get_untracked(), "address": n.addr.get_untracked().trim(), "mode": mode_of(&n.mode.get_untracked()), "port": n.port.get_untracked().parse::<i64>().unwrap_or(0), "reenroll": n.again.get_untracked(),
+        "docker": n.docker.get_untracked() && offers_docker(&n.mode.get_untracked()),
+        "terminal": if n.ssh.get_untracked() && plain_linux(&n.mode.get_untracked()) { n.who.get_untracked().trim().to_owned() } else { String::new() }});
     let r = a.config("POST", "/api/machines", b).await?;
     n.plug.set((text_of(&r["code"]), r["plugin"].as_str().map(str::to_owned)));
     n.cmd.set(Some((r["online"].as_str().map(str::to_owned), r["install"].as_str().map(str::to_owned), text_of(&r["command"]))));

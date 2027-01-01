@@ -41,10 +41,10 @@ impl Clock {
             Self::Unknown => "unknown",
         }
     }
-    /// Sur Debian l'état doit être connu ; ailleurs « inconnu » est toléré
+    /// Avec systemd l'état doit être connu ; ailleurs « inconnu » est toléré
     /// (pas de timedatectl), et le dashboard compare aussi les heures.
     pub fn allows_signatures(self, mode: Mode) -> bool {
-        self == Self::Synced || (self == Self::Unknown && mode != Mode::Debian)
+        self == Self::Synced || (self == Self::Unknown && !mode.two_parts())
     }
 }
 

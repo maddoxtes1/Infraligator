@@ -75,7 +75,7 @@ impl Enrollments {
         if !valid_address(addr) {
             return Err("bad_address".into());
         }
-        if !["debian", "unraid", "proxmox", "other"].contains(&mode) {
+        if !["debian", "linux", "unraid", "proxmox", "other"].contains(&mode) {
             return Err("bad_mode".into());
         }
         let port = b["port"].as_i64().unwrap_or(8130);
@@ -86,9 +86,12 @@ impl Enrollments {
         // ligne lancée en root : rien d'autre qu'un nom de compte.
         let term = match b["terminal"].as_str().unwrap_or("") {
             "" => String::new(),
-            u if valid_name(u) && u != "root" && u.as_bytes()[0].is_ascii_lowercase() && ["debian", "other"].contains(&mode) => format!(" --terminal {u}"),
+            u if valid_name(u) && u != "root" && u.as_bytes()[0].is_ascii_lowercase() && ["debian", "linux", "other"].contains(&mode) => {
+                format!(" --terminal {u}")
+            }
             _ => return Err("bad_user".into()),
         };
+        let term = if b["docker"] == true && ["debian", "linux", "other"].contains(&mode) { format!("{term} --docker") } else { term };
         match app.db.one("SELECT state FROM machines WHERE id=?1", [id])? {
             Some(m) if m["state"] != "pending" && b["reenroll"] != true => return Err("exists".into()),
             _ => {}
@@ -108,7 +111,7 @@ impl Enrollments {
         let v4 = addr.parse::<Ipv4Addr>().ok().zip(dash_ip.parse::<Ipv4Addr>().ok());
         // Un ancien agent occupe déjà le port : on ne sait l'arrêter qu'avec systemd.
         let one = v4
-            .filter(|_| force.is_empty() || mode == "debian" || mode == "proxmox")
+            .filter(|_| force.is_empty() || ["debian", "linux", "proxmox"].contains(&mode))
             .zip(std::fs::read(app.cfg.ui.with_file_name("infra-agent")).ok())
             .map(|((to, from), f)| {
                 let arm = std::fs::read(app.cfg.ui.with_file_name("infra-agent-aarch64")).ok();

@@ -72,7 +72,7 @@ pub fn drawer(a: App, l: List, id: String, go: Power, given: AnyView, gone: AnyV
 
 fn calm_of(m: &Value) -> Value {
     let d = &m["live"]["data"];
-    json!({"apt": d["system"]["apt"], "reboot": d["system"]["reboot_required"], "os": d["system"]["os"], "kernel": d["system"]["kernel"], "health": {"clock": d["health"]["clock_ok"], "rw": d["health"]["actions_enabled"], "version": d["health"]["version"], "cert": d["health"]["cert_not_after"], "open": d["health"]["open_stacks"]}, "mounts": d["mounts"]["mounts"], "reach": d["mounts"]["reach"], "docker": d["stacks"]["docker_error"], "dead": crate::docker::off(m), "address": m["address"], "port": m["port"], "mode": m["mode"]})
+    json!({"apt": d["system"]["apt"], "reboot": d["system"]["reboot_required"], "os": d["system"]["os"], "kernel": d["system"]["kernel"], "health": {"clock": d["health"]["clock_ok"], "rw": d["health"]["actions_enabled"], "version": d["health"]["version"], "cert": d["health"]["cert_not_after"], "open": d["health"]["open_stacks"]}, "mounts": d["mounts"]["mounts"], "reach": d["mounts"]["reach"], "docker": d["stacks"]["docker_error"], "dead": crate::docker::off(m), "bare": crate::docker::absent(m), "address": m["address"], "port": m["port"], "mode": m["mode"]})
 }
 
 /// L'agent d'un Proxmox, dans le panneau de ce Proxmox : ce que la clé ne donne pas.
@@ -120,7 +120,7 @@ fn calm_view(a: App, id: String, c: &Value) -> impl IntoView + use<> {
             <div class="row">{(c["reboot"] == true).then(|| badge("warning", t("Redémarrage requis", "Reboot required")))}
                 {(h["clock"] == false).then(|| badge("critical", t("Horloge non synchronisée : actions refusées", "Clock not synchronised: actions refused")))}
                 {(h["rw"] == false).then(|| badge("", t("Lecture seule (réglé sur la machine)", "Read-only (set on the machine)")))}
-                {c["dead"].as_str().map(|w| badge("", w.to_owned()))}
+                {c["dead"].as_str().filter(|_| c["bare"] != true).map(|w| badge("", w.to_owned()))}
                 {old.then(|| view! { <a href="/versions">{badge("warning", t("Agent d'une autre version", "Agent of another version"))}</a> })}</div>
             {open.map(|cmd| view! { <div class="note"><p>{t("Le compte du terminal peut entrer dans des dossiers de stacks, où des applis gardent souvent des mots de passe. Pour les fermer, en root sur la machine :", "The terminal account can enter stack folders, where apps often keep passwords. To close them, as root on the machine:")}</p><pre>{cmd}</pre><p class="small">{t("Tes dockers ne sont pas gênés.", "Your containers are not affected.")}</p></div> })}
             {c["docker"].as_str().map(|e| view! { <p class="note">{t("Docker ne répond pas : ", "Docker is not responding: ")}{e.to_owned()}</p> })}
@@ -281,6 +281,8 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
     let keys = move || m.with(|m| m["live"]["data"]["health"]["signers"].as_array().cloned().unwrap_or_default());
     let unraid = v["mode"] == "unraid";
     let on_pve = v["mode"] == "proxmox";
+    // Sans Docker, ses réglages gardent leur valeur et ne sont pas montrés.
+    let boxes = !crate::docker::absent(&v);
     let (smart, audit) = (s(c["smart_ids"].as_array().into_iter().flatten().map(text_of).collect::<Vec<_>>().join(" ")), s(text_of(&c["audit_max_mb"])));
     // Une machine avec un agent plus ancien ne connaît pas ces deux réglages.
     let recent = c["audit_max_mb"].is_number();
@@ -319,7 +321,7 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
         </div>
         {if enabled { view! {
             <div class="card"><h2>{t("Sur la machine : surveillance", "On the machine: monitoring")}</h2><p class="muted small">{t("Signature demandée.", "Signature required.")}</p>
-                {area(t("Montages à surveiller, un par ligne", "Mounts to watch, one per line"), mounts)}{area(t("Images construites localement (nom:*)", "Locally built images (name:*)"), local)}{field(t("Versions locales à garder", "Local versions to keep"), keep, "number", "3")}
+                {area(t("Montages à surveiller, un par ligne", "Mounts to watch, one per line"), mounts)}{boxes.then(|| view! { {area(t("Images construites localement (nom:*)", "Locally built images (name:*)"), local)}{field(t("Versions locales à garder", "Local versions to keep"), keep, "number", "3")} })}
                 {recent.then(|| field(t("M'avertir quand le journal de la machine dépasse (Mo)", "Warn me when the machine's log exceeds (MB)"), audit, "number", "200"))}
                 {(recent && unraid).then(|| field(t("Attributs SMART à surveiller (alerte si plus que 0)", "SMART attributes to watch (alert above 0)"), smart, "text", "5 187 197 198 199"))}
                 {watch.then(|| view! { {area(t("Vérifier le pare-feu, une connexion par ligne", "Check the firewall, one connection per line"), reach)}<p class="small muted">{t("« 192.0.2.10:22 bloqué Pas d'accès au NAS » ou « 192.0.2.53:53 ouvert DNS ». Essayé d'ici toutes les 10 minutes, sans rien envoyer. Tu es averti si le résultat change. Un docker qui a son propre réseau (VPN, macvlan) n'est pas vérifié.", "\"192.0.2.10:22 blocked No access to the NAS\" or \"192.0.2.53:53 open DNS\". Tried from here every 10 minutes, without sending anything. You are warned if the result changes. A container with its own network (VPN, macvlan) is not checked.")}</p> })}
@@ -344,7 +346,7 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
                 })}
             </div>
             <div class="card"><h2>{t("Sur la machine : permissions", "On the machine: permissions")}</h2><p class="muted small">{t("Niveau critique : ces réglages élargissent ce que le dashboard peut faire ici.", "Critical level: these settings widen what the dashboard can do here.")}</p>
-                {area(t("Dossiers qui contiennent les stacks", "Folders holding the stacks"), roots)}{area(t("Autres dossiers que les dockers installés d'ici peuvent utiliser", "Other folders that containers installed from here may use"), binds)}{check(t("Autoriser l'installation de dockers", "Allow installing containers"), tpl)}
+                {boxes.then(|| view! { {area(t("Dossiers qui contiennent les stacks", "Folders holding the stacks"), roots)}{area(t("Autres dossiers que les dockers installés d'ici peuvent utiliser", "Other folders that containers installed from here may use"), binds)}{check(t("Autoriser l'installation de dockers", "Allow installing containers"), tpl)} })}
                 {field(t("Utilisateur du terminal (vide : terminal désactivé)", "Terminal user (empty: terminal disabled)"), user, "text", "")}
                 {button(t("Signer et appliquer", "Sign and apply"), "primary", move || agent(json!({"stack_roots": list(roots), "bind_roots": list(binds), "templates_enabled": tpl.get_untracked(), "ssh_user": Some(user.get_untracked()).filter(|u| !u.trim().is_empty())})))}
             </div>

@@ -876,7 +876,13 @@ impl State {
                     for k in ["id", "name", "address", "port", "mode"] {
                         m[k] = p[k].clone();
                     }
-                    if m["mode"] != "unraid" {
+                    if m["mode"] == "linux" {
+                        // Celle-là n'a ni Docker, ni apt.
+                        m["live"]["data"]["stacks"] = json!({"stacks": [], "other": [], "docker_error": null, "docker": "absent"});
+                        m["live"]["data"]["system"]["os"] = json!("Fedora Linux 43 (Server Edition)");
+                        m["live"]["data"]["system"]["apt"] = Value::Null;
+                        (m["host_instance"], m["vmid"]) = (Value::Null, Value::Null);
+                    } else if m["mode"] != "unraid" {
                         m["live"]["data"]["stacks"]["stacks"] = json!([]);
                     }
                     m["live"]["data"]["health"]["agent"] = p["id"].clone();

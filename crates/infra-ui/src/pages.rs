@@ -102,7 +102,7 @@ fn row(v: &Value, m: &Value) -> Row {
         let word = if boxes.len() > 1 { t("conteneurs", "containers") } else { t("conteneur", "container") };
         sub = format!("{sub} · {} {word}", boxes.len());
     }
-    let reboot = l["data"]["health"]["actions_enabled"] == true && m["mode"] == "debian" && on;
+    let reboot = l["data"]["health"]["actions_enabled"] == true && reboots(m) && on;
     Row {
         key: id.clone(),
         name: text_of(&m["name"]),
@@ -197,7 +197,7 @@ fn power_now(a: App, l: Option<List>, keys: Vec<String>, op: &'static str) {
             let m = v["machines"].as_array().into_iter().flatten().find(|m| m["id"] == k.as_str()).cloned().unwrap_or_default();
             match vm_of(v, k) {
                 // Sans clé d'alimentation, redémarrer reste possible par l'agent.
-                Some((i, _)) if op == "restart" && i["config"]["power"] != true && m["live"]["ok"] == true && m["mode"] == "debian" => alone.push(k.clone()),
+                Some((i, _)) if op == "restart" && i["config"]["power"] != true && m["live"]["ok"] == true && reboots(&m) => alone.push(k.clone()),
                 Some((i, g)) => match by.iter_mut().find(|x| x.0["id"] == i["id"]) {
                     Some(x) => x.1.push((k.clone(), g)),
                     None => by.push((i, vec![(k.clone(), g)])),
@@ -565,7 +565,7 @@ pub fn machines(first: &str, set: bool) -> impl IntoView + use<> {
         drawer,
     };
     let kinds = vec![
-        ("new", t("Une machine", "A machine"), t("Linux avec Docker, par son adresse IP", "Linux with Docker, by its IP address")),
+        ("new", t("Une machine", "A machine"), t("Debian, Ubuntu, Fedora, Arch… par son adresse IP", "Debian, Ubuntu, Fedora, Arch… by its IP address")),
         ("pve", t("Une VM de Proxmox", "A Proxmox VM"), t("Choisis dans la liste de tes VM", "Pick from the list of your VMs")),
         ("unraid", "Unraid", t("Avec l'agent, comme une machine", "With the agent, like a machine")),
         ("proxmox", "Proxmox", t("Lu par son API, avec une clé en lecture seule", "Read through its API, with a read-only key")),
@@ -584,6 +584,11 @@ fn relate(a: App, k: &str) {
     if let Some((i, g)) = a.view.with_untracked(|v| vm_of(v, k)) {
         crate::add::relate(a, i["id"].as_i64().unwrap_or(0), g);
     }
+}
+
+/// Son agent sait redémarrer le système.
+fn reboots(m: &Value) -> bool {
+    m["mode"] == "debian" || m["mode"] == "linux"
 }
 
 /// Système probable d'une VM, d'après Proxmox et son nom.
