@@ -36,6 +36,11 @@ CREATE TABLE icons(sha TEXT PRIMARY KEY, png TEXT NOT NULL, created INTEGER NOT 
 ", "
 CREATE TABLE key_uses(id INTEGER PRIMARY KEY, key TEXT NOT NULL, at INTEGER NOT NULL, ip TEXT NOT NULL, device TEXT NOT NULL, machine TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL) STRICT;
 CREATE INDEX key_uses_key ON key_uses(key, id);
+", "
+CREATE TABLE new_instances(id INTEGER PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('proxmox','opnsense','truenas')), name TEXT NOT NULL UNIQUE, config TEXT NOT NULL, secret_ref TEXT NOT NULL, group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL) STRICT;
+INSERT INTO new_instances(id,type,name,config,secret_ref,group_id,active,created) SELECT id,type,name,config,secret_ref,group_id,active,created FROM integration_instances;
+DROP TABLE integration_instances;
+ALTER TABLE new_instances RENAME TO integration_instances;
 "];
 
 pub struct Db(Mutex<Connection>);
@@ -56,7 +61,8 @@ impl Db {
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "NORMAL")?;
-        c.pragma_update(None, "foreign_keys", "ON")?;
+        // Refaire une table viderait ce qui pointe vers elle : remis juste après.
+        c.pragma_update(None, "foreign_keys", "OFF")?;
         c.pragma_update(None, "secure_delete", "ON")?;
         let v: usize = c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?.try_into()?;
         if v > MIGRATIONS.len() {
@@ -69,6 +75,7 @@ impl Db {
         for (i, m) in MIGRATIONS.iter().enumerate().skip(v) {
             c.execute_batch(&format!("BEGIN; {m} PRAGMA user_version = {}; COMMIT;", i + 1))?;
         }
+        c.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Self(Mutex::new(c)))
     }
 
@@ -168,5 +175,37 @@ mod tests {
         d.set("a", &serde_json::json!({"x": 2})).unwrap();
         assert_eq!(d.setting("a").unwrap()["x"], 2);
         assert_eq!(d.one("SELECT key FROM settings WHERE key=?1", ["a' OR 1=1"]).unwrap(), None);
+    }
+
+    #[test]
+    fn a_rebuilt_table_keeps_its_links() {
+        let d = std::env::temp_dir().join(format!("infra-db-{}", infra_common::util::token()));
+        std::fs::create_dir(&d).unwrap();
+        let p = d.join("db.sqlite");
+        let before = MIGRATIONS.len() - 1;
+        let c = Connection::open(&p).unwrap();
+        for m in &MIGRATIONS[..before] {
+            c.execute_batch(m).unwrap();
+        }
+        c.execute_batch(&format!(
+            "INSERT INTO groups(id,name,type) VALUES(4,'g','custom');
+             INSERT INTO integration_instances VALUES(7,'proxmox','pve','{{}}','inst-a',4,1,5);
+             INSERT INTO machines(id,name,mode,address,port,state,host_instance,vmid,created) VALUES('m','M','debian','192.0.2.1',8130,'active',7,101,5);
+             PRAGMA user_version = {before};"
+        ))
+        .unwrap();
+        drop(c);
+        let db = Db::open(&p).unwrap();
+        assert_eq!(db.one("SELECT host_instance AS h FROM machines", []).unwrap().unwrap()["h"], 7);
+        let i = db.one("SELECT * FROM integration_instances", []).unwrap().unwrap();
+        assert_eq!((&i["name"], &i["secret_ref"], &i["group_id"]), (&"pve".into(), &"inst-a".into(), &4.into()));
+        assert!(db.all("PRAGMA foreign_key_check", []).unwrap().is_empty());
+        db.run("INSERT INTO integration_instances(type,name,config,secret_ref,created) VALUES('truenas','nas','{}','x',1)", []).unwrap();
+        assert!(db.run("INSERT INTO integration_instances(type,name,config,secret_ref,created) VALUES('autre','b','{}','x',1)", []).is_err());
+        // Les liens servent encore : un Proxmox retiré libère ses machines.
+        db.run("DELETE FROM integration_instances WHERE id=7", []).unwrap();
+        assert!(db.one("SELECT host_instance AS h FROM machines", []).unwrap().unwrap()["h"].is_null());
+        drop(db);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

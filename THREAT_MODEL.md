@@ -99,6 +99,13 @@ Pour remplir les cases d'un docker, l'agent peut montrer les dossiers d'Unraid.
 - **Parler à Docker, c'est presque être root.** Le service réseau de l'agent rejoint le groupe de Docker pour lire les conteneurs. S'il était piraté, il pourrait donc prendre la machine. C'était déjà vrai quand Docker était là avant l'agent.
 - **Docker installé plus tard est vu tout seul** : un petit service root ajoute alors ce groupe au service réseau, et rien d'autre. Pour l'empêcher : `systemctl disable --now infra-agent-docker.path`. Un service réseau changé à la main n'est pas touché.
 
+## TrueNAS
+
+- Aucun programme n'y est installé : tout passe par son API, toujours en HTTPS avec le certificat choisi à l'ajout. Un autre certificat, et la clé ne part pas.
+- La clé doit appartenir à un compte qui ne peut que lire (« Readonly Admin »). Le dashboard regarde les droits que TrueNAS annonce, **à l'ajout et à chaque relevé** : un seul droit de trop, l'accès au terminal web, ou une réponse pas claire, et il s'arrête sans rien demander d'autre.
+- Il ne sait demander que huit lectures, écrites dans le code. Un dashboard piraté pourrait en demander d'autres avec la même clé : c'est pour ça que ses droits comptent. « Readonly Admin » lit presque toute la configuration, sauf les secrets, que TrueNAS cache lui-même.
+- Le numéro de série de la machine et des disques, et la licence, ne sont pas gardés.
+
 ## Terminal d'Unraid
 
 - **Il est fermé au départ.** On le permet seulement dans la page du plugin, sur Unraid, jamais à distance.
@@ -152,7 +159,7 @@ Unraid efface ses journaux à chaque redémarrage. La fin du journal d'audit est
 - Secrets chiffrés sur disque, jamais renvoyés par l'API ni écrits dans les journaux. La clé maîtresse est à côté : qui lit tout le disque lit les secrets, sauf si `INFRA_DASH_MASTER_KEY_FILE` pointe ailleurs.
 - Tout ce qui est lu avant de savoir qui parle est testé avec des entrées au hasard (`scripts/fuzz.sh`).
 - Politique CSP sans script en ligne, contrôle de `Host` et `Origin`, jeton CSRF, cookie `__Host-` strict.
-- Certificats Proxmox et OPNsense épinglés ; un jeton Proxmox qui permet d'écrire est refusé. La clé facultative pour allumer et éteindre est à part, et refusée si elle permet autre chose ; chaque utilisation demande une signature et entre dans le journal.
+- Certificats Proxmox, OPNsense et TrueNAS épinglés ; un jeton Proxmox ou une clé TrueNAS qui permet d'écrire est refusé. La clé facultative pour allumer et éteindre est à part, et refusée si elle permet autre chose ; chaque utilisation demande une signature et entre dans le journal.
 
 ## Hors périmètre
 

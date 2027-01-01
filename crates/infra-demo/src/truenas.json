@@ -1,0 +1,14 @@
+{"id": 0, "type": "truenas", "name": "", "config": {}, "active": 1, "group_id": null, "created": 1793195168, "live": {"ok": true, "error": null, "last_ok": 0, "down_since": null, "data": {
+  "system": {"version": "25.10.1", "hostname": "nas", "cpu": "Intel N100", "cores": 4, "memory": 33500000000, "load": 0.42, "uptime": 1900000},
+  "cpu": 9.0, "cpu_temp": 46.0, "memory": {"total": 33500000000, "used": 6100000000, "arc": 19800000000}, "net": {"in": 2400000, "out": 9100000},
+  "ifs": [{"name": "enp1s0", "up": true, "in": 2400000, "out": 9100000}],
+  "pools": [
+    {"name": "coffre", "status": "ONLINE", "healthy": true, "warning": false, "detail": null, "size": 15900000000000, "used": 9300000000000, "scan": {"what": "SCRUB", "state": "FINISHED", "pct": 100.0, "errors": 0, "end": 1798300000, "left": null}},
+    {"name": "rapide", "status": "DEGRADED", "healthy": false, "warning": false, "detail": "One or more devices could not be used.", "size": 1000000000000, "used": 310000000000, "scan": {"what": "RESILVER", "state": "SCANNING", "pct": 37.0, "errors": 0, "end": null, "left": 5400}}],
+  "disks": [
+    {"name": "sda", "model": "WD Red Plus 8 To", "size": 8000000000000, "type": "HDD", "pool": "coffre", "temp": 36.0},
+    {"name": "sdb", "model": "WD Red Plus 8 To", "size": 8000000000000, "type": "HDD", "pool": "coffre", "temp": 54.0},
+    {"name": "nvme0n1", "model": "Samsung 980 1 To", "size": 1000000000000, "type": "SSD", "pool": "rapide", "temp": 41.0}],
+  "alerts": [{"id": "a", "kind": "VolumeStatus", "rank": 4, "level": "CRITICAL", "text": "Pool rapide state is DEGRADED: One or more devices could not be used.", "at": 1798300000}],
+  "apps": [{"name": "immich", "state": "RUNNING", "version": "v2.1.0", "update": true}, {"name": "syncthing", "state": "STOPPED", "version": "v2.0.10", "update": false}],
+  "update": "25.10.2"}}}

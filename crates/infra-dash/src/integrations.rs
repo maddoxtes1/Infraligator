@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
-//! Proxmox et OPNsense, en lecture seule, avec certificat épinglé.
+//! Proxmox, OPNsense et TrueNAS, en lecture seule, avec certificat épinglé.
 //! Rien ne suppose une seule instance.
 //! Seule exception à la lecture seule : une **deuxième** clé Proxmox, au choix
 //! de l'utilisateur, qui ne peut qu'allumer et éteindre. Voir `power`.
@@ -40,6 +40,10 @@ impl Instance {
         Trust::Pinned(self.config["fingerprint"].as_str().unwrap_or("").into())
     }
 
+    fn url(&self) -> &str {
+        self.config["url"].as_str().unwrap_or("").trim_end_matches('/')
+    }
+
     async fn raw(&self, path: &str) -> Result<infra_common::http::Reply, BoxError> {
         let base = self.config["url"].as_str().unwrap_or("").trim_end_matches('/');
         let u = format!("{base}{path}");
@@ -53,7 +57,18 @@ impl Instance {
     }
 
     pub async fn collect(&self, app: &App) -> Result<Map<String, Value>, BoxError> {
-        let v = if self.kind == "proxmox" { self.proxmox(app).await? } else { self.opnsense(app).await? };
+        let v = match self.kind.as_str() {
+            "proxmox" => self.proxmox(app).await?,
+            "truenas" => {
+                let (mut v, curves) = crate::truenas::collect(self.url(), &self.trust(), &self.secret, &app.source(&self.key()).data).await?;
+                for (k, x) in curves {
+                    app.metric(format!("{}:{k}", self.key()), x);
+                }
+                v["peer"] = self.peer().await;
+                v
+            }
+            _ => self.opnsense(app).await?,
+        };
         match v {
             Value::Object(m) => Ok(m),
             _ => Err("réponse inattendue".into()),
@@ -311,6 +326,9 @@ impl Instance {
     /// Bouton « Tester » : joignable, bon certificat, bons droits, et surtout
     /// **pas plus** de droits que nécessaire.
     pub async fn test(&self) -> Result<Value, BoxError> {
+        if self.kind == "truenas" {
+            return crate::truenas::test(self.url(), &self.trust(), &self.secret).await;
+        }
         if self.kind == "proxmox" {
             let extra: Vec<String> = self.rights().await?.into_iter().filter(|k| !k.ends_with(".Audit")).collect();
             if !extra.is_empty() {
@@ -493,7 +511,7 @@ fn parse_prometheus(t: &str) -> Value {
 
 /// Contrôle commun à la création et au test.
 pub fn check_config(kind: &str, c: &Value) -> Result<Value, BoxError> {
-    if !["proxmox", "opnsense"].contains(&kind) {
+    if !["proxmox", "opnsense", "truenas"].contains(&kind) {
         return Err("bad_type".into());
     }
     let url = c["url"].as_str().unwrap_or("").trim_end_matches('/');
@@ -507,13 +525,13 @@ pub fn check_config(kind: &str, c: &Value) -> Result<Value, BoxError> {
     }
     let watch: Vec<&str> = c["watch"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| !w.is_empty() && w.len() <= 64).take(64).collect();
     let mut out = json!({"url": url, "fingerprint": fp, "watch": watch});
-    if let Some(v) = c["vm"].as_str().filter(|s| kind == "opnsense" && !s.is_empty()) {
+    if let Some(v) = c["vm"].as_str().filter(|s| kind != "proxmox" && !s.is_empty()) {
         if v != "none" && !v.split_once('/').is_some_and(|(a, b)| [a, b].iter().all(|x| x.len() < 12 && x.parse::<u32>().is_ok())) {
             return Err("bad_value".into());
         }
         out["vm"] = json!(v);
     }
-    if let Some(n) = c["node_exporter"].as_str().filter(|s| !s.is_empty()) {
+    if let Some(n) = c["node_exporter"].as_str().filter(|s| kind == "opnsense" && !s.is_empty()) {
         split_url(n).map_err(|_| "bad_url")?;
         out["node_exporter"] = json!(n);
     }
@@ -582,5 +600,8 @@ mod tests {
         assert!(check_secret("proxmox", "infra@pve!dash=uuid").is_ok());
         assert!(check_secret("opnsense", "cle:secret").is_ok());
         assert!(check_secret("opnsense", "a:b\r\nX: y").is_err());
+        assert!(check_secret("truenas", "infra-ro:1-abc").is_ok() && check_secret("truenas", "1-abc").is_err());
+        assert!(check_config("truenas", &json!({"url": "https://192.0.2.7", "fingerprint": fp, "vm": "1/104"})).unwrap()["vm"] == "1/104");
+        assert!(check_config("truenas", &json!({"url": "http://192.0.2.7", "fingerprint": fp})).is_err(), "jamais sans chiffrement");
     }
 }

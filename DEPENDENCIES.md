@@ -12,10 +12,11 @@ Liste fermée : `scripts/check-deps.sh` échoue si une autre crate apparaît. `c
 | `serde`, `serde_json` | partout | JSON |
 | `base64` | partout | base64url |
 | `rusqlite` | dashboard | SQLite, compilé dedans |
-| `russh`, `tokio-tungstenite`, `futures-util` | dashboard, option `ssh-terminal` | Terminal web |
+| `russh` | dashboard, option `ssh-terminal` | Terminal web |
+| `tokio-tungstenite`, `futures-util` | dashboard | WebSocket : terminal web, et API de TrueNAS |
 | `leptos`, `wasm-bindgen`, `wasm-bindgen-futures` | navigateur | Interface |
 
-Budget (nombre total de crates) : agent 46, dashboard 54 sans terminal et 111 avec, `infra-sign` 19, interface 172 (dans le navigateur, jamais sur le serveur).
+Budget (nombre total de crates) : agent 46, dashboard 76 sans terminal et 111 avec, `infra-sign` 19, interface 172 (dans le navigateur, jamais sur le serveur).
 
 Pour les tests seulement, hors des programmes livrés : `libfuzzer-sys`, dans l'espace de travail séparé `fuzz/`.
 

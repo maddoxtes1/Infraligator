@@ -8,8 +8,8 @@ publish.workspace = true
 
 [features]
 default = ["ssh-terminal"]
-# Seul gros ajout de dépendances : retirer cette feature les supprime toutes.
-ssh-terminal = ["dep:russh", "dep:tokio-tungstenite", "dep:futures-util"]
+# Seul gros ajout de dépendances : retirer cette feature le supprime.
+ssh-terminal = ["dep:russh"]
 
 [dependencies]
 hyper-util.workspace = true
@@ -21,8 +21,8 @@ russh = { version = "0.67", default-features = false, features = ["ring", "ciphe
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [lints]
 workspace = true
