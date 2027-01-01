@@ -3,7 +3,7 @@
 //! Premier démarrage, connexion (mot de passe **et** passkey n° 1), sessions.
 use crate::app::App;
 use infra_common::http::BoxError;
-use infra_common::util::{ct_eq, now, random, token};
+use infra_common::util::{ct_eq, now, random, token, write_atomic};
 use infra_common::{info, warn};
 use infra_proto::action::Level;
 use infra_proto::signers::{KeyType, Policy, Signer, Signers};
@@ -13,6 +13,7 @@ use ring::pbkdf2;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::Mutex;
 
 pub mod code;
@@ -99,14 +100,28 @@ fn creation(rp: &str, challenge: &str, name: &str, exclude: Vec<String>) -> Valu
     json!({"challenge": challenge, "rp_id": rp, "user_id": b64(&random::<16>()), "user_name": name, "exclude": exclude})
 }
 
+/// Le code d'installation, dans le dossier de données.
+pub const SETUP_CODE: &str = "setup-code";
+
 impl Auth {
     /// Affiche un code à usage unique dans les journaux : sans lui, personne ne
     /// peut s'approprier un dashboard neuf.
-    pub fn arm(&self, why: &str) {
+    /// Aussi dans un fichier que le dashboard et root seuls peuvent lire : sans
+    /// journal (certains conteneurs), il serait introuvable.
+    pub fn arm(&self, why: &str, file: &Path) {
         let c = hex(&random::<8>()).to_uppercase();
         let pretty = format!("{}-{}-{}-{}", &c[..4], &c[4..8], &c[8..12], &c[12..]);
         info!(why, "code": pretty);
+        if let Err(e) = write_atomic(file, pretty.as_bytes(), 0o600) {
+            warn!("code d'installation non écrit", "error": e.to_string());
+        }
         *self.code.lock().unwrap_or_else(|e| e.into_inner()) = Some(pretty);
+    }
+
+    /// Le compte existe : le code ne sert plus à rien.
+    fn disarm(&self, app: &App) {
+        *self.code.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = std::fs::remove_file(app.cfg.data.join(SETUP_CODE));
     }
 
     pub fn needs_setup(&self) -> bool {
@@ -224,7 +239,7 @@ impl Auth {
         })?;
         *g = None;
         drop(g);
-        *self.code.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.disarm(app);
         app.log("setup", "", "admin", "done", json!({"ip": ip}))?;
         Ok(None)
     }
@@ -496,7 +511,12 @@ mod tests {
         }
         assert!(a.allowed("192.0.2.1", "admin").is_err());
         assert!(a.allowed("192.0.2.2", "admin").is_err(), "le compte est aussi protégé");
-        a.arm("test");
+        let f = std::env::temp_dir().join(format!("code-{}", token()));
+        a.arm("test", &f);
         assert!(a.check_code("192.0.2.9", "FAUX").is_err());
+        assert!(a.check_code("192.0.2.8", &std::fs::read_to_string(&f).unwrap()).is_ok());
+        let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&f).unwrap());
+        assert_eq!(mode & 0o777, 0o600, "lisible par d'autres comptes");
+        std::fs::remove_file(f).unwrap();
     }
 }
