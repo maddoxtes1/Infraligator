@@ -1054,15 +1054,17 @@ fn agent(v: &Value, m: &Value) -> Vec<Fact> {
             if s["reboot_required"] == true { t("À faire", "Needed") } else { t("Pas nécessaire", "Not needed") },
         ));
     }
-    l.push(text(
-        "docker",
-        t("Conteneurs en marche", "Running containers"),
-        match docker::off(m) {
-            Some(_) => t("Docker désactivé", "Docker disabled").into(),
-            None if mine.is_empty() => String::new(),
-            None => format!("{on} {} {}", t("sur", "of"), mine.len()),
-        },
-    ));
+    if !docker::absent(m) {
+        l.push(text(
+            "docker",
+            t("Conteneurs en marche", "Running containers"),
+            match docker::off(m) {
+                Some(_) => t("Docker désactivé", "Docker disabled").into(),
+                None if mine.is_empty() => String::new(),
+                None => format!("{on} {} {}", t("sur", "of"), mine.len()),
+            },
+        ));
+    }
     if docker::off(m).is_none() {
         l.push(list("boxes", t("Conteneurs", "Containers"), &box_cols()[..7], 2, boxes(mine.into_iter())));
     }

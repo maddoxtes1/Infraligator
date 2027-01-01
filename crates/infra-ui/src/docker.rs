@@ -73,6 +73,11 @@ pub fn off(m: &Value) -> Option<&'static str> {
     }
 }
 
+/// Docker n'est pas installé : rien ne doit en parler sur cette machine.
+pub fn absent(m: &Value) -> bool {
+    m["live"]["data"]["stacks"]["docker"] == "absent"
+}
+
 /// Docker est là, mais pas Compose : rien ne peut être installé ni réécrit d'ici.
 pub fn no_compose(m: &Value) -> Option<&'static str> {
     (m["live"]["data"]["stacks"]["compose"] == false)

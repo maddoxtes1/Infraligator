@@ -180,7 +180,9 @@ async fn perform(ctx: &Ctx<'_>, signers: &Signers, a: &Action) -> Result<Done, B
             Ok((json!({}), o))
         }
         "system.reboot" => {
-            debian()?;
+            if !cfg.mode.two_parts() {
+                return Err("redémarrage impossible sur ce système".into());
+            }
             Ok((json!({}), "redémarrage dans 5 s\n".into()))
         }
         "parity.check" | "parity.pause" | "parity.resume" => {

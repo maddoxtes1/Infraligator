@@ -12,6 +12,8 @@ const UNITS: &[(&str, &str)] = &[
     ("infra-agent.service", include_str!("../units/infra-agent.service")),
     ("infra-agent-action.path", include_str!("../units/infra-agent-action.path")),
     ("infra-agent-action.service", include_str!("../units/infra-agent-action.service")),
+    ("infra-agent-docker.path", include_str!("../units/infra-agent-docker.path")),
+    ("infra-agent-docker.service", include_str!("../units/infra-agent-docker.service")),
     ("infra-agent-apt.service", include_str!("../units/infra-agent-apt.service")),
     ("infra-agent-apt.timer", include_str!("../units/infra-agent-apt.timer")),
 ];
@@ -25,17 +27,100 @@ pub fn detect() -> Mode {
         Mode::Unraid
     } else if Path::new("/usr/bin/pveversion").exists() && Path::new("/run/systemd/system").exists() {
         Mode::Proxmox
-    } else if Path::new("/run/systemd/system").exists() && Path::new("/usr/bin/apt-get").exists() {
+    } else if !Path::new("/run/systemd/system").exists() {
+        Mode::Other
+    } else if Path::new("/usr/bin/apt-get").exists() {
         Mode::Debian
     } else {
-        Mode::Other
+        Mode::Linux
     }
+}
+
+/// Le type choisi dans le dashboard n'est qu'un nom : entre Linux ordinaires, c'est
+/// ce que la machine a vraiment qui compte. Unraid et Proxmox restent à part.
+pub fn settle(asked: Mode, found: Mode) -> Mode {
+    let plain = |m: Mode| m.two_parts() || m == Mode::Other;
+    if plain(asked) && plain(found) { found } else { asked }
 }
 
 /// Les unités à poser. Sur Proxmox, seulement le service réseau, sans droits : pas
 /// de partie root, donc aucune action possible.
-fn units(mode: Mode) -> &'static [(&'static str, &'static str)] {
-    if mode == Mode::Proxmox { &UNITS[..1] } else { UNITS }
+fn units(mode: Mode) -> Vec<(&'static str, &'static str)> {
+    let wanted = |n: &str| match mode {
+        Mode::Proxmox => n == "infra-agent.service",
+        Mode::Debian => true,
+        _ => !n.contains("-apt."),
+    };
+    UNITS.iter().copied().filter(|u| wanted(u.0)).collect()
+}
+
+/// Docker, par les paquets signés de la distribution : aucun dépôt ajouté, aucun
+/// script d'Internet. Déjà là, rien n'est touché.
+pub async fn docker_install(mode: Mode) -> Result<(), BoxError> {
+    if !mode.two_parts() {
+        return Err("pas de Docker à installer ici".into());
+    }
+    if crate::stacks::installed() {
+        println!("Docker est déjà installé.");
+        return Ok(());
+    }
+    let has = |p: &str| Path::new("/usr/bin").join(p).exists();
+    println!("Installation de Docker (quelques minutes)…");
+    let r = if has("apt-get") {
+        exec::run("apt-get", &["update"], 300).await;
+        let r = apt_add("docker.io").await;
+        // Ubuntu a son propre nom ; Debian 12 n'a que l'ancien Compose, inutile ici.
+        if r.ok && !apt_add("docker-compose-v2").await.ok && candidate(&exec::run("apt-cache", &["policy", "docker-compose"], 30).await.stdout) >= 2 {
+            apt_add("docker-compose").await;
+        }
+        r
+    } else if has("pacman") {
+        exec::run("pacman", &["-S", "--noconfirm", "--needed", "docker", "docker-compose"], 900).await
+    } else if has("zypper") {
+        exec::run("zypper", &["--non-interactive", "install", "docker", "docker-compose"], 900).await
+    } else if has("dnf") && exec::run("dnf", &["-q", "info", "moby-engine"], 300).await.ok {
+        exec::run("dnf", &["-y", "install", "moby-engine", "docker-compose"], 900).await
+    } else {
+        return Err("cette distribution ne fournit pas Docker : suis docs.docker.com/engine/install, le dashboard le verra tout seul".into());
+    };
+    if !r.ok {
+        return Err(format!("il ne s'installe pas : {}", r.text()).into());
+    }
+    must("systemctl", &["enable", "--now", "docker.service"]).await?;
+    let compose = exec::run("docker", &["compose", "version"], 20).await.ok;
+    println!("Docker installé{}.", if compose { "" } else { ", mais sans Docker Compose : cette distribution ne fournit pas la version 2" });
+    Ok(())
+}
+
+async fn apt_add(package: &str) -> exec::Output {
+    let mut c = exec::command("apt-get", &["-y", "-o", "Dpkg::Options::=--force-confold", "-o", "DPkg::Lock::Timeout=120", "install", package]);
+    c.env("DEBIAN_FRONTEND", "noninteractive");
+    exec::run_cmd(c, "apt-get", 900).await
+}
+
+/// Numéro majeur proposé par `apt-cache policy`, 0 si aucun.
+fn candidate(policy: &str) -> u32 {
+    let v = policy.lines().find_map(|l| l.trim().strip_prefix("Candidate: ")).unwrap_or("");
+    let v = v.split_once(':').map_or(v, |x| x.1);
+    v.split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+const WITH_DOCKER: &str = "SupplementaryGroups=docker";
+
+/// Docker installé après l'agent : le service rejoint son groupe, comme il l'aurait
+/// fait à l'installation. Une unité changée à la main n'est jamais touchée.
+pub async fn docker_join(mode: Mode) -> Result<(), BoxError> {
+    if !mode.two_parts() || group_id("docker").is_none() {
+        return Ok(());
+    }
+    let (name, text) = UNITS[0];
+    let at = Path::new(UNIT_DIR).join(name);
+    if std::fs::read_to_string(&at)? != text.replace("@DOCKER@", "") {
+        return Ok(());
+    }
+    write_atomic(&at, text.replace("@DOCKER@", WITH_DOCKER).as_bytes(), 0o644)?;
+    must("systemctl", &["daemon-reload"]).await?;
+    must("systemctl", &["restart", name]).await
 }
 
 /// En plus sur Proxmox : ni les réglages et clés du cluster, ni les disques des
@@ -89,7 +174,7 @@ pub async fn install(mode: Mode) -> Result<(), BoxError> {
         Mode::Unraid => {
             crate::plugin::persist()?;
         }
-        Mode::Debian | Mode::Proxmox => {
+        Mode::Debian | Mode::Linux | Mode::Proxmox => {
             if group_id("infra-agent").is_none() {
                 must("useradd", &["--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "infra-agent"])
                     .await?;
@@ -97,7 +182,7 @@ pub async fn install(mode: Mode) -> Result<(), BoxError> {
             let docker = if mode == Mode::Proxmox {
                 PVE_LIMITS
             } else if group_id("docker").is_some() {
-                "SupplementaryGroups=docker"
+                WITH_DOCKER
             } else {
                 ""
             };
@@ -106,7 +191,7 @@ pub async fn install(mode: Mode) -> Result<(), BoxError> {
             }
             must("systemctl", &["daemon-reload"]).await?;
         }
-        Mode::Other => println!("Pas de systemd/apt reconnus : lance toi-même « {} run » au démarrage.", bin.display()),
+        Mode::Other => println!("Pas de systemd ici : lance toi-même « {} run » au démarrage.", bin.display()),
     }
     Ok(())
 }
@@ -154,13 +239,11 @@ pub async fn answers(at: std::net::SocketAddr) -> bool {
 
 pub async fn start(mode: Mode) -> Result<(), BoxError> {
     match mode {
-        Mode::Debian => {
-            must("systemctl", &["enable", "infra-agent.service", "infra-agent-action.path", "infra-agent-apt.timer"]).await?;
-            must("systemctl", &["restart", "infra-agent.service", "infra-agent-action.path", "infra-agent-apt.timer"]).await
-        }
-        Mode::Proxmox => {
-            must("systemctl", &["enable", "infra-agent.service"]).await?;
-            must("systemctl", &["restart", "infra-agent.service"]).await
+        Mode::Debian | Mode::Linux | Mode::Proxmox => {
+            // Les autres services sont lancés par ceux-ci.
+            let l: Vec<&str> = units(mode).iter().map(|u| u.0).filter(|n| *n == "infra-agent.service" || !n.ends_with(".service")).collect();
+            must("systemctl", &[&["enable"], l.as_slice()].concat()).await?;
+            must("systemctl", &[&["restart"], l.as_slice()].concat()).await
         }
         Mode::Unraid => {
             // Ne jamais relancer « go » : il redémarre aussi le site d'Unraid.
@@ -197,7 +280,7 @@ pub async fn uninstall(mode: Mode, by_unraid: bool) -> Result<(), BoxError> {
             stop_ssh().await;
             println!("Le serveur SSH installé avec le terminal est arrêté. Ses règles restent dans {SSHD}.");
         } else if std::fs::remove_file(SSHD).is_ok() {
-            exec::run("systemctl", &["reload", "ssh"], 30).await;
+            exec::run("systemctl", &["reload", ssh_unit()], 30).await;
         }
         exec::run("userdel", &["infra-agent"], 30).await;
     }
@@ -254,7 +337,36 @@ async fn put_sshd(text: &str) -> Result<(), BoxError> {
 }
 
 async fn stop_ssh() {
-    exec::run("systemctl", &["disable", "--now", "ssh.socket", "ssh.service"], 30).await;
+    exec::run("systemctl", &["disable", "--now", "ssh.socket", "ssh.service", "sshd.socket", "sshd.service"], 30).await;
+}
+
+/// « ssh » sur Debian et Ubuntu, « sshd » ailleurs.
+fn ssh_unit() -> &'static str {
+    if ["/usr/lib/systemd/system", "/lib/systemd/system"].iter().any(|d| Path::new(d).join("ssh.service").exists()) { "ssh" } else { "sshd" }
+}
+
+/// Installe un serveur SSH avec l'outil de la distribution.
+async fn get_sshd() -> Result<(), BoxError> {
+    // `--force-confold` : ne pose pas de question si une vieille config est restée.
+    let apt = ["-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", "openssh-server"];
+    let all: [(&str, &[&str]); 4] = [
+        ("apt-get", &apt),
+        ("dnf", &["-y", "install", "openssh-server"]),
+        ("zypper", &["--non-interactive", "install", "--no-recommends", "openssh-server"]),
+        ("pacman", &["-S", "--noconfirm", "--needed", "openssh"]),
+    ];
+    let here = all.iter().find(|(p, _)| Path::new("/usr/bin").join(p).exists());
+    let (tool, args) = here.ok_or("installe d'abord le serveur SSH de ta distribution")?;
+    let mut r = exec::run(tool, args, 600).await;
+    if !r.ok && *tool == "apt-get" {
+        exec::run("apt-get", &["update"], 300).await;
+        r = exec::run("apt-get", args, 600).await;
+    }
+    if r.ok && *tool != "apt-get" {
+        // Ailleurs, ses clés ne sont créées qu'au premier démarrage.
+        r = exec::run("ssh-keygen", &["-A"], 60).await;
+    }
+    if r.ok { Ok(()) } else { Err(format!("le serveur SSH ne s'installe pas : {}", r.text()).into()) }
 }
 
 fn sshd_here() -> bool {
@@ -281,27 +393,18 @@ pub async fn sshd_install(mode: Mode, user: &str) -> Result<(), BoxError> {
     if sshd_here() {
         return Ok(());
     }
-    if !Path::new("/usr/bin/apt-get").exists() {
-        return Err("installe d'abord le serveur SSH de ta distribution".into());
-    }
     println!("Installation du serveur SSH…");
     put_sshd(&sshd_text(user, &[], true)).await?;
-    // `--force-confold` : ne pose pas de question si une vieille config est restée.
-    let get = ["-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", "openssh-server"];
-    if !exec::run("apt-get", &get, 600).await.ok {
-        exec::run("apt-get", &["update"], 300).await;
-        let r = exec::run("apt-get", &get, 600).await;
-        if !r.ok {
-            // Arrivé à moitié, il peut déjà tourner : il garde notre réglage, et s'arrête.
-            if sshd_here() {
-                stop_ssh().await;
-            } else {
-                std::fs::remove_file(SSHD)?;
-            }
-            return Err(format!("openssh-server ne s'installe pas : {}", r.text()).into());
+    let r = get_sshd().await;
+    if r.is_err() {
+        // Arrivé à moitié, il peut déjà tourner : il garde notre réglage, et s'arrête.
+        if sshd_here() {
+            stop_ssh().await;
+        } else {
+            std::fs::remove_file(SSHD)?;
         }
     }
-    Ok(())
+    r
 }
 
 /// Branche `sshd` sur l'agent pour un seul utilisateur, depuis le dashboard
@@ -329,7 +432,13 @@ pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<
     put_sshd(&sshd_text(user, &from, alone)).await?;
     // Certaines distributions ne lisent pas ce dossier : autant le dire ici.
     let real = exec::run("sshd", &["-T", "-C", &format!("user={user},host=x,addr={}", from[0])], 10).await;
-    if !real.text().to_lowercase().contains(&format!("authorizedkeyscommand {} keys", crate::privileged::BINARY)) {
+    let real = real.text().to_lowercase();
+    // Un autre réglage lu avant le nôtre pourrait rouvrir les mots de passe.
+    if alone && !real.contains("passwordauthentication no") {
+        stop_ssh().await;
+        return Err("un autre réglage de sshd permet les mots de passe : serveur SSH arrêté".into());
+    }
+    if !real.contains(&format!("authorizedkeyscommand {} keys", crate::privileged::BINARY)) {
         if alone {
             stop_ssh().await;
         } else {
@@ -338,7 +447,10 @@ pub async fn sshd_setup(cfg: &Config, config_path: &Path, user: &str) -> Result<
         return Err("ce serveur SSH ne lit pas /etc/ssh/sshd_config.d : ajoute « Include /etc/ssh/sshd_config.d/*.conf » au début de sshd_config".into());
     }
     c.save(config_path)?;
-    must("systemctl", &["reload-or-restart", "ssh"]).await?;
+    if alone {
+        must("systemctl", &["enable", ssh_unit()]).await?;
+    }
+    must("systemctl", &["reload-or-restart", ssh_unit()]).await?;
     println!("Terminal web activé pour « {user} », depuis {} seulement.", from.join(","));
     Ok(())
 }
@@ -353,6 +465,31 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].0, "infra-agent.service");
         assert!(l[0].1.contains("User=infra-agent") && l[0].1.contains("CapabilityBoundingSet=\n"));
+    }
+
+    #[test]
+    fn apt_only_where_it_exists() {
+        let names = |m| units(m).iter().map(|u| u.0).collect::<Vec<_>>();
+        assert_eq!(names(Mode::Debian).len(), UNITS.len());
+        let l = names(Mode::Linux);
+        assert!(l.contains(&"infra-agent-action.path") && l.contains(&"infra-agent-docker.path") && !l.iter().any(|n| n.contains("apt")));
+    }
+
+    #[test]
+    fn the_machine_says_which_linux_it_is() {
+        assert!(settle(Mode::Other, Mode::Linux) == Mode::Linux && settle(Mode::Debian, Mode::Linux) == Mode::Linux);
+        assert!(settle(Mode::Linux, Mode::Debian) == Mode::Debian && settle(Mode::Linux, Mode::Other) == Mode::Other);
+        // Jamais d'un Linux ordinaire vers Unraid ou Proxmox, ni l'inverse.
+        for m in [Mode::Unraid, Mode::Proxmox] {
+            assert!(settle(m, Mode::Debian) == m && settle(Mode::Debian, m) == Mode::Debian);
+        }
+    }
+
+    #[test]
+    fn only_the_compose_docker_understands() {
+        for (v, n) in [("2.26.1-4", 2), ("1.29.2-3", 0), ("1:2.1", 2), ("(none)", 0)] {
+            assert_eq!(candidate(&format!("docker-compose:\n  Installed: (none)\n  Candidate: {v}\n")) >= 2, n == 2, "{v}");
+        }
     }
 
     #[test]

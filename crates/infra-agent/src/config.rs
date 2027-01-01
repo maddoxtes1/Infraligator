@@ -12,11 +12,20 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Debian,
+    /// systemd sans apt : Fedora, Rocky, Arch, openSUSE…
+    Linux,
     Unraid,
     Other,
     /// Un hôte Proxmox : lecture seule pour toujours, sans partie root. Il porte
     /// toutes les VM, donc rien ne peut y être demandé d'ici.
     Proxmox,
+}
+
+impl Mode {
+    /// Un Linux ordinaire : deux services séparés, tenus par systemd.
+    pub fn two_parts(self) -> bool {
+        matches!(self, Self::Debian | Self::Linux)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
