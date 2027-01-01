@@ -424,12 +424,11 @@ pub fn join_command(app: &App, port: i64, code: &str, more: &str) -> Option<Stri
     }
     let port = if port == 8130 { String::new() } else { format!(" --port {port}") };
     let code = code.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "");
-    Some(format!(
-        "{}f=$(mktemp) && curl -fsSL -o \"$f\" {u}/download/{}/agent.sh && echo \"{}  $f\" | sha256sum -c - && INFRA_CODE={code} sh \"$f\"{port}{more}; rm -f \"$f\"",
-        crate::agents::FORGET,
+    Some(crate::agents::as_root(&format!(
+        "f=$(mktemp) && curl -fsSL -o \"$f\" {u}/download/{}/agent.sh && echo \"{}  $f\" | sha256sum -c - && INFRA_CODE={code} sh \"$f\"{port}{more}; rm -f \"$f\"",
         tag(HERE),
         f.sha256
-    ))
+    )))
 }
 
 #[cfg(test)]
