@@ -45,8 +45,9 @@ const HELP: &str = "infra-dash — dashboard d'infra
   admin reset-login      passkey ou codes à 6 chiffres perdus : affiche un code valable 15 minutes
   admin reset-password   mot de passe oublié : affiche un code valable 15 minutes
   audit verify           vérifie la chaîne du journal d'audit
-  site-cert [NOM]        certificat du site par un nom interne, créé ou renouvelé (root, lancé par systemd)
-  device [windows|linux] empreintes à comparer, ou commande à coller, pour ajouter un appareil
+  admin setup-code       affiche le code d'installation, tant qu'aucun compte n'existe
+  site-cert [NOM]        certificat du site par un nom, créé ou renouvelé (root, lancé par systemd)
+  device [APPAREIL]      ajoute un appareil (windows, android, ios, mac, linux) : dit quoi faire, et où
   vpn                    installe un VPN vers ce dashboard, ajoute ou retire un appareil (root, pose ses questions)
   vpn setup ADRESSE | add NOM | list | remove NOM | off    la même chose, sans menu
   self-update            installe le paquet signé déposé par le dashboard (root, lancé par systemd)
@@ -93,8 +94,70 @@ fn open(cfg: Settings) -> Result<Shared, BoxError> {
     }))
 }
 
+/// Les réglages écrits par install.sh.
+const ENV_FILE: &str = "/etc/infra-dash.env";
+
+/// Installé par install.sh, et lancé à la main en root : recommence avec le compte
+/// et les réglages du service. Root n'ouvre jamais un fichier du dashboard.
+fn as_service(args: &[String]) -> Result<bool, BoxError> {
+    use std::os::unix::fs::MetadataExt;
+    if std::env::var_os("INFRA_DASH_DATA").is_some() || std::fs::metadata("/proc/self")?.uid() != 0 {
+        return Ok(false);
+    }
+    let Ok(env) = std::fs::read_to_string(ENV_FILE) else { return Ok(false) };
+    let vars = env.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.starts_with("INFRA_DASH_"));
+    let s = std::process::Command::new("runuser")
+        .args(["-u", "infra-dash", "--"])
+        .arg(std::env::current_exe()?)
+        .args(args)
+        .envs(vars)
+        .current_dir("/")
+        .status()
+        .map_err(|e| format!("runuser : {e}"))?;
+    if s.success() { Ok(true) } else { std::process::exit(s.code().unwrap_or(1)) }
+}
+
+/// « infra-dash device » : demande l'appareil, puis dit quoi faire et où.
+fn device(said: &str) -> Result<(), BoxError> {
+    use std::io::{IsTerminal, Write};
+    let none = "ce dashboard n'a pas été installé avec un nom, ou il faut être root";
+    let root = site::root(&std::path::Path::new(site::SITE).join("root.crt")).map_err(|_| none)?;
+    let at = site::place(&std::fs::read_to_string(ENV_FILE)?).ok_or(none)?;
+    let asked = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let mut on = site::kind(said);
+    if on.is_none() && !asked {
+        if !said.is_empty() {
+            return Err("appareil inconnu : windows, android, ios, mac ou linux".into());
+        }
+        println!("{}", site::show(&root));
+        return Ok(());
+    }
+    while on.is_none() {
+        print!("{}", site::menu());
+        std::io::stdout().flush()?;
+        let mut l = String::new();
+        if std::io::stdin().read_line(&mut l)? == 0 {
+            return Ok(());
+        }
+        on = site::kind(&l);
+        if on.is_none() {
+            println!("\nJe n'ai pas compris. Écris un numéro de 1 à 5, ou par exemple « windows ».\n");
+        }
+    }
+    let on = on.unwrap_or_default();
+    // Sortie redirigée : la ligne seule, pour un script.
+    match site::command(&root, &at, on).filter(|_| !std::io::stdout().is_terminal()) {
+        Some(c) => println!("{c}"),
+        None => println!("{}", site::guide(&root, &at, on)),
+    }
+    Ok(())
+}
+
 async fn go(args: &[String]) -> Result<(), BoxError> {
     let a = |i: usize| args.get(i).map_or("", String::as_str);
+    if matches!((a(0), a(1)), ("backup", _) | ("admin", "reset-login" | "reset-password" | "setup-code") | ("audit", "verify")) && as_service(args)? {
+        return Ok(());
+    }
     match (a(0), a(1)) {
         ("" | "run", _) => run(open(Settings::from_env()?)?).await,
         ("backup", _) => {
@@ -123,6 +186,11 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             println!("Code (15 minutes) : {c}\nRecharge le dashboard, puis clique {link}.");
             Ok(())
         }
+        ("admin", "setup-code") => {
+            let c = std::fs::read_to_string(Settings::from_env()?.data.join(auth::SETUP_CODE));
+            println!("{}", c.map_err(|_| "aucun code : le compte existe déjà, ou le dashboard n'est pas démarré")?);
+            Ok(())
+        }
         // Pour install.sh, sur une copie de la base.
         ("admin", "has-account") => {
             let d = db::Db::open(&Settings::from_env()?.data.join("db.sqlite"))?;
@@ -136,6 +204,14 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             }
             Err(n) => Err(format!("chaîne rompue à l'entrée {n}").into()),
         },
+        // Pour install.sh, avant d'écrire quoi que ce soit.
+        ("site-name", name) => {
+            if site::valid(name) {
+                Ok(())
+            } else {
+                Err(site::BAD_NAME.into())
+            }
+        }
         ("site-cert", name) => {
             let (n, new) = site::issue(name, site::VAULT.as_ref(), site::SITE.as_ref())?;
             println!("{}", if new { format!("Certificat créé pour {n}.") } else { format!("Le certificat de {n} est encore bon.") });
@@ -144,12 +220,7 @@ async fn go(args: &[String]) -> Result<(), BoxError> {
             }
             Ok(())
         }
-        ("device", on) => {
-            let p = std::path::Path::new(site::SITE).join("root.crt");
-            let root = site::root(&p).map_err(|_| "ce dashboard n'a pas été installé avec un nom interne, ou il faut être root")?;
-            println!("{}", site::command(&root, on).unwrap_or_else(|| site::show(&root)));
-            Ok(())
-        }
+        ("device", _) => device(&args[1..].join(" ")),
         ("vpn", what) => vpn::run(what, &args.get(2..).unwrap_or_default().join(" ")),
         ("self-update", _) => {
             println!("Version {} installée.", releases::self_update(std::path::Path::new("/var/lib/infra-dash"))?);
@@ -182,14 +253,19 @@ fn sweep(app: &App) -> Result<usize, BoxError> {
 
 async fn run(app: Shared) -> Result<(), BoxError> {
     if app.db.one("SELECT 1 AS x FROM users", [])?.is_none() {
-        app.auth.arm("PREMIER DÉMARRAGE : code d'installation à saisir dans le navigateur");
+        app.auth.arm("PREMIER DÉMARRAGE : code d'installation à saisir dans le navigateur", &app.cfg.data.join(auth::SETUP_CODE));
+    } else {
+        let _ = std::fs::remove_file(app.cfg.data.join(auth::SETUP_CODE));
     }
     let ui: &'static api::Ui = Box::leak(Box::new(api::Ui::load(&app.cfg.ui)));
     let tls_cfg = match &app.cfg.tls {
         Some((c, k)) => Some(tls::plain_server(&std::fs::read(c)?, &std::fs::read(k)?)?),
         None if app.cfg.own_cert => {
             let (cert, key) = pki::own_cert(&app.secrets, app.cfg.listen.ip())?;
-            info!("certificat créé par le dashboard : compare son empreinte avec celle montrée par le navigateur", "sha256": site::colons(&x509::fingerprint(&cert)));
+            let print = site::colons(&x509::fingerprint(&cert));
+            info!("certificat créé par le dashboard : compare son empreinte avec celle montrée par le navigateur", "sha256": print);
+            // Lu par install.sh, même sans journal.
+            infra_common::util::write_atomic(&app.cfg.data.join("cert-sha256"), print.as_bytes(), 0o600)?;
             Some(tls::own_server(&cert, &key)?)
         }
         None => None,

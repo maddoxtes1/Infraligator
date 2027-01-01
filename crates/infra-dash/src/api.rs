@@ -182,7 +182,10 @@ async fn route(app: Shared, ui: &Ui, peer: IpAddr, req: Request<Incoming>, path:
     }
     // Un autre nom d'hôte (DNS rebinding) n'obtient rien.
     let origin = app.db.setting_str("origin").or_else(|| app.cfg.origin.clone());
-    if let Some(o) = &origin {
+    // Le certificat à ajouter se prend aussi par l'adresse IP : un téléphone ne
+    // connaît pas encore le nom, ou refuse de l'ouvrir avant de l'avoir.
+    let root = path == "/api/infraligator.crt" && by_ip(header(req.headers(), "host"));
+    if let Some(o) = origin.as_ref().filter(|_| !root) {
         let want = o.split("://").nth(1).unwrap_or("");
         if !header(req.headers(), "host").eq_ignore_ascii_case(want) {
             if path.starts_with("/api/") {

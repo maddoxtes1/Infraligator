@@ -101,7 +101,7 @@ pub fn setup_code() -> impl IntoView {
             {move || match step.get() {
                 0 => view! {
                     <h1>{t("Installation", "Setup")}</h1>
-                    <p class="muted">{t("Le code est affiché dans les journaux du dashboard, sur le serveur.", "The code is shown in the dashboard logs, on the server.")}</p>
+                    <p class="muted">{t("Le code est affiché à la fin de l'installation. Pour le revoir, tape « infra-dash admin setup-code » sur le serveur. Avec Docker, il est dans les journaux.", "The code is shown at the end of the installation. To see it again, type \"infra-dash admin setup-code\" on the server. With Docker, it is in the logs.")}</p>
                     <p class="note">{t("Tu ouvres le dashboard par son adresse IP. Ça marche, mais ce n'est pas recommandé : pas de passkey possible, et tu devras taper un code et une phrase secrète. Pour utiliser un nom, relance install.sh avant de créer ton compte.", "You are opening the dashboard by its IP address. It works, but it is not recommended: passkeys are not possible, and you will have to type a code and a passphrase. To use a name, run install.sh again before creating your account.")}</p>
                     {select("Langue / Language", lg, vec![("fr".into(), "Français".into()), ("en".into(), "English".into())])}
                     {field(t("Code d'installation", "Setup code"), code, "text", "XXXX-XXXX-XXXX-XXXX")}
@@ -286,7 +286,7 @@ pub fn setup(st: &Value) -> impl IntoView + use<> {
             {move || match step.get() {
                 0 => view! {
                     <h1>{t("Installation", "Setup")}</h1>
-                    <p class="muted">{t("Le code est affiché dans les journaux du dashboard, sur le serveur.", "The code is shown in the dashboard logs, on the server.")}</p>
+                    <p class="muted">{t("Le code est affiché à la fin de l'installation. Pour le revoir, tape « infra-dash admin setup-code » sur le serveur. Avec Docker, il est dans les journaux.", "The code is shown at the end of the installation. To see it again, type \"infra-dash admin setup-code\" on the server. With Docker, it is in the logs.")}</p>
                     {crate::device::link(&st)}
                     {select("Langue / Language", lg, vec![("fr".into(), "Français".into()), ("en".into(), "English".into())])}
                     {field(t("Code d'installation", "Setup code"), code, "text", "XXXX-XXXX-XXXX-XXXX")}
