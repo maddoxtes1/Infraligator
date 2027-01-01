@@ -23,6 +23,13 @@ Les machines enrôlées. Un attaquant qui prend le dashboard ne doit pas pouvoir
 2. **Les agents ont accès à Docker.** C'est nécessaire pour lire l'état des conteneurs, et cela vaut root sur la machine. D'où : mTLS, une seule adresse acceptée, aucune commande libre, code court.
 3. **Une nouvelle machine reçoit son agent du dashboard.** La commande contient l'empreinte du fichier : personne sur le réseau ne peut le remplacer. Mais un dashboard déjà piraté pourrait donner un faux agent aux machines ajoutées **après**. La commande qui prend l'agent sur GitHub ne change rien à ça, car c'est aussi le dashboard qui l'affiche. Pour l'éviter, copie toi-même l'agent, vérifie sa signature, et utilise la commande courte (« Le programme est déjà sur la machine »). Les machines déjà ajoutées ne sont pas concernées : une mise à jour doit être signée par la clé de publication.
 
+## Les deux passkeys au même endroit
+
+La passkey de connexion et celle de signature sont toujours deux clés différentes : celle de connexion ne peut jamais signer, et les machines la refusent. Tu peux quand même garder les deux dans le même gestionnaire, comme Bitwarden.
+
+- **Ce que tu perds** : quelqu'un qui ouvre ce gestionnaire a les deux. Il ne lui manque que le mot de passe du dashboard pour entrer et tout faire.
+- **Quoi faire** : ne garde pas ce mot de passe dans le même gestionnaire, et protège le gestionnaire par une double vérification. Le plus sûr reste une clé matérielle ou un autre appareil pour la signature.
+
 ## Accès par adresse IP
 
 Les navigateurs refusent les passkeys sur une adresse IP ou avec un certificat maison. Dans ce mode, elles sont remplacées par un code à 6 chiffres (connexion) et une phrase secrète (actions). C'est plus simple à installer, et moins solide :

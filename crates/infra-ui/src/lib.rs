@@ -75,6 +75,7 @@ pub fn start() {
                 {term::layer()}
                 {widgets::modal_view()}
                 {widgets::sign_view()}
+                {widgets::wait_view()}
                 {move || a.toast.get().map(|m| view! { <div class="toast" role="status">{m}</div> })}
             }
         });

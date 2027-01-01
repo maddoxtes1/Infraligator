@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! Installation, connexion et récupération.
-use crate::core::{Res, app, call, text_of};
+use crate::core::{App, Res, app, call, text_of};
 use crate::js;
 use crate::text::{explain, lang, set_lang, t};
 use crate::widgets::{Text, button, check, field, select};
@@ -12,8 +12,8 @@ async fn public(path: &str, body: Value) -> Res<Value> {
     call("POST", path, json!({"content-type": "application/json"}), Some(body.to_string())).await
 }
 
-async fn create(o: &Value) -> Res<Value> {
-    serde_json::from_str(&js::text(js::passkey_create(&o.to_string()).await)?).map_err(|_| "bad_passkey".into())
+async fn create(a: App, o: &Value) -> Res<Value> {
+    a.passkey(js::passkey_create(&o.to_string())).await
 }
 
 /// Clé à ajouter dans une application de codes (Google Authenticator,
@@ -33,6 +33,13 @@ fn otp_key(v: &Value) -> impl IntoView + use<> {
         <svg class="qr" viewBox=format!("0 0 {n} {n}") role="img" aria-label=label shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d=d fill="#000"/></svg>
         <p>{t("Avec Bitwarden ou Vaultwarden : colle cette clé dans « Clé d'authentification (TOTP) ».", "With Bitwarden or Vaultwarden: paste this key into \"Authenticator key (TOTP)\".")}</p>
         <pre id="totp">{text_of(&v["secret"])}</pre>
+    }
+}
+
+/// Deux passkeys dans le même gestionnaire : permis, avec ce que ça coûte.
+pub fn same_place() -> impl IntoView {
+    view! {
+        <p class="muted small">{t("Tu n'as qu'un seul endroit, comme Bitwarden ? Ça marche aussi : enregistre-la comme un nouvel identifiant, sans remplacer celle qui y est déjà. Mais quelqu'un qui ouvre ce gestionnaire aura alors les deux : n'y garde pas le mot de passe du dashboard.", "Only have one place, such as Bitwarden? That works too: save it as a new login, without replacing the one already there. But anyone who opens that manager will then have both: do not keep the dashboard password in it.")}</p>
     }
 }
 
@@ -269,7 +276,7 @@ pub fn setup(st: &Value) -> impl IntoView + use<> {
         Ok(())
     };
     let key = move || async move {
-        let mut c = create(&next.get_untracked()).await?;
+        let mut c = create(a, &next.get_untracked()).await?;
         c["code"] = json!(code.get_untracked());
         let r = public("/api/setup/passkey", c).await?;
         if r["next"].is_object() {
@@ -301,7 +308,8 @@ pub fn setup(st: &Value) -> impl IntoView + use<> {
                 }.into_any(),
                 2 => view! {
                     <h1>{t("Passkey n° 2 : signature", "Passkey 2: signing")}</h1>
-                    <p>{t("C'est elle qui autorise les actions sur tes machines. Mets-la à un autre endroit que la première, si possible une clé matérielle.", "This one authorises actions on your machines. Store it somewhere other than the first, ideally on a hardware key.")}</p>
+                    <p>{t("C'est elle qui autorise les actions sur tes machines. Le plus sûr est de la garder ailleurs que la première, si possible sur une clé matérielle.", "This one authorises actions on your machines. The safest is to keep it somewhere other than the first, ideally on a hardware key.")}</p>
+                    {same_place()}
                     {button(t("Créer la passkey de signature", "Create the signing passkey"), "primary", key)}
                 }.into_any(),
                 _ => recovery(next).into_any(),
@@ -324,8 +332,7 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
         err.set(None);
         let r: Res<()> = async {
             let r = public("/api/login/password", json!({"password": pw.get_untracked()})).await?;
-            let s = js::text(js::passkey_get(&text_of(&r["rp_id"]), &text_of(&r["challenge"]), &r["allow"].to_string()).await)?;
-            let mut s: Value = serde_json::from_str(&s).map_err(|_| "bad_passkey")?;
+            let mut s = a.passkey(js::passkey_get(&text_of(&r["rp_id"]), &text_of(&r["challenge"]), &r["allow"].to_string())).await?;
             s["pending"] = r["pending"].clone();
             s["utc_offset"] = json!(js::utc_offset());
             public("/api/login/passkey", s).await?;
@@ -338,7 +345,7 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
     };
     let reset = move || async move {
         let o = public("/api/recover/start", json!({"code": code.get_untracked()})).await?;
-        let mut c = create(&o).await?;
+        let mut c = create(a, &o).await?;
         c["code"] = json!(code.get_untracked());
         public("/api/recover/finish", c).await?;
         a.say(t("Nouvelle passkey enregistrée : connecte-toi.", "New passkey registered: log in."));

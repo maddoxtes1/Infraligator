@@ -99,6 +99,7 @@ th{text-align:left;font-weight:700;color:var(--ink2);font-size:.87rem}th,td{padd
 .part-of{background:var(--page);border-radius:calc(var(--rad)*.65);padding:14px 18px;margin-bottom:12px}.part-of h3{margin:0;font-size:1.1rem}.part-of button:not(.link){min-height:36px}.part-of .line:last-child{border:0;margin:0;padding-bottom:0}
 .recap-line{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:8px;font-size:.93rem;padding:2px 0;overflow-wrap:anywhere}
 .tpl-foot{position:sticky;bottom:0;background:var(--card);padding:14px 0 20px;border-top:1px solid var(--grid);margin-top:14px;z-index:1}
+.wait{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30;width:min(92vw,620px);border-radius:var(--rad);box-shadow:0 8px 30px rgb(0 0 0/.3)}.wait .note{margin:0}.note[role=status] p{margin:0 0 8px}.note[role=status] p:last-child{margin:0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);padding:11px 20px;border-radius:99px;z-index:30;max-width:min(90vw,620px)}
 .off{display:none}.code{font-size:2.3rem;font-weight:800;letter-spacing:.15em;text-align:center;margin:14px 0}
 .qr{width:min(100%,230px);display:block;margin:8px auto;border-radius:8px}

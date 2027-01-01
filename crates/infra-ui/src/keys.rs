@@ -454,7 +454,7 @@ fn secret(a: App, kind: KeyType, id: impl Fn() -> String + Send + 'static, publi
     } else if a.by_code() {
         view! { {field(t("Phrase secrète de cette clé (12 caractères au moins)", "This key's passphrase (at least 12 characters)"), p1, "password", "")}{field(t("La même, encore une fois", "The same, once more"), p2, "password", "")} }.into_any()
     } else {
-        view! { <p class="muted small">{t("Ton navigateur demandera où garder la passkey.", "Your browser will ask where to keep the passkey.")}</p> }
+        view! { <p class="muted small">{t("Ton navigateur demandera où garder la passkey.", "Your browser will ask where to keep the passkey.")}</p>{crate::access::same_place()} }
             .into_any()
     }
 }

@@ -96,6 +96,10 @@ pub fn rp_from_origin(origin: &str) -> Result<String, BoxError> {
     Ok(host)
 }
 
+/// L'identifiant d'utilisateur est neuf à chaque fois : un gestionnaire de mots de
+/// passe remplacerait une passkey par une autre du même utilisateur. `exclude` :
+/// seulement les clés du même rôle, pour que connexion et signature puissent être
+/// gardées au même endroit. Deux vraies clés restent exigées (`same_passkey`).
 fn creation(rp: &str, challenge: &str, name: &str, exclude: Vec<String>) -> Value {
     json!({"challenge": challenge, "rp_id": rp, "user_id": b64(&random::<16>()), "user_name": name, "exclude": exclude})
 }
@@ -199,7 +203,7 @@ impl Auth {
         let (cred, cose) = parse_registration(b, &s.rp_id, &s.origin, &s.challenge)?;
         let Some(login) = &s.login else {
             s.challenge = token();
-            let r = creation(&s.rp_id, &s.challenge, "admin (signature)", vec![cred.clone()]);
+            let r = creation(&s.rp_id, &s.challenge, "admin (signature)", vec![]);
             s.login = Some((cred, cose));
             return Ok(Some(r));
         };
@@ -448,11 +452,8 @@ impl Auth {
 
     pub fn register_start(&self, app: &App, session: i64, signature: bool) -> Result<Value, BoxError> {
         let c = token();
-        let mut exclude: Vec<String> =
-            app.db.all("SELECT credential FROM passkeys", [])?.iter().filter_map(|r| r["credential"].as_str().map(str::to_owned)).collect();
-        exclude.extend(
-            app.db.setting("signer_credentials").unwrap_or_default().as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(str::to_owned)),
-        );
+        let (logins, signers) = known(app)?;
+        let exclude = if signature { signers } else { logins };
         self.register.lock().unwrap_or_else(|e| e.into_inner()).insert(session, (c.clone(), now() + CHALLENGE_TTL));
         Ok(creation(&app.db.setting_str("rp_id").ok_or("not_setup")?, &c, if signature { "admin (signature)" } else { "admin (connexion)" }, exclude))
     }
@@ -462,8 +463,27 @@ impl Auth {
         if until < now() {
             return Err("expired".into());
         }
-        parse_registration(b, &app.db.setting_str("rp_id").ok_or("not_setup")?, &app.db.setting_str("origin").ok_or("not_setup")?, &c)
+        let (cred, cose) = parse_registration(b, &app.db.setting_str("rp_id").ok_or("not_setup")?, &app.db.setting_str("origin").ok_or("not_setup")?, &c)?;
+        // Le navigateur n'écarte plus les clés de l'autre rôle : c'est vérifié ici.
+        let (logins, signers) = known(app)?;
+        let signs = app.db.setting("signers").is_some_and(|s| s["signers"].as_array().into_iter().flatten().any(|k| k["public_key"] == cose.as_str()));
+        if signs || logins.contains(&cred) || signers.contains(&cred) || is_login(app, &cose)? {
+            return Err("same_passkey".into());
+        }
+        Ok((cred, cose))
     }
+}
+
+/// Passkeys déjà enregistrées : (connexion, signature).
+fn known(app: &App) -> Result<(Vec<String>, Vec<String>), BoxError> {
+    let logins = app.db.all("SELECT credential FROM passkeys", [])?.iter().filter_map(|r| r["credential"].as_str().map(str::to_owned)).collect();
+    let signers = app.db.setting("signer_credentials").unwrap_or_default();
+    Ok((logins, signers.as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(str::to_owned)).collect()))
+}
+
+/// Cette clé publique sert-elle à se connecter ? Elle ne doit alors jamais signer.
+pub fn is_login(app: &App, cose: &str) -> Result<bool, BoxError> {
+    Ok(app.db.one("SELECT 1 AS x FROM passkeys WHERE cose=?1", [cose])?.is_some())
 }
 
 /// Renvoie (identifiant, clé COSE), en base64url.

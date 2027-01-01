@@ -3,7 +3,7 @@
 //! État partagé, appels à l'API et signatures.
 use crate::js;
 use crate::text::explain;
-use infra_proto::action::{Action, DASHBOARD, Level, required_level, requires_direct};
+use infra_proto::action::{Action, DASHBOARD, Level, MAX_LIFETIME, required_level, requires_direct};
 use infra_proto::envelope::{Delegation, DirectSig, Envelope, Proof, SignedDelegation};
 use infra_proto::layout::{Links, Ui};
 use infra_proto::signers::{Policy, Signer, Signers};
@@ -11,7 +11,7 @@ use infra_proto::unb64;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -29,6 +29,18 @@ pub struct Ask {
     pub reply: Callback<Res<Signed>>,
 }
 
+impl Ask {
+    /// Document à signer, à l'heure du clic : la fenêtre a pu rester ouverte plus
+    /// longtemps que ne vit une action. Rien d'autre ne change.
+    fn fresh(&self, i: usize) -> Res<String> {
+        let Some((a, _)) = self.actions.get(i) else { return self.docs.get(i).cloned().ok_or_else(|| "wrong_action".into()) };
+        let mut a = a.clone();
+        a.iat = now();
+        a.exp = a.iat + MAX_LIFETIME;
+        a.canonical().map_err(|_| "bad_value".into())
+    }
+}
+
 /// Une action à signer.
 pub struct Wanted {
     pub agent: String,
@@ -40,8 +52,8 @@ pub struct Wanted {
 
 #[derive(Clone)]
 pub enum Signed {
-    /// Une signature par document, dans l'ordre.
-    Direct(Vec<DirectSig>),
+    /// Un document et sa signature par action, dans l'ordre.
+    Direct(Vec<(String, DirectSig)>),
     /// Enveloppe complète venue de `infra-sign`.
     Cli(Envelope),
 }
@@ -56,6 +68,8 @@ pub struct App {
     pub modal: RwSignal<Option<ViewFn>>,
     /// Une requête lancée par un bouton est en cours.
     pub busy: RwSignal<bool>,
+    /// Une passkey est demandée : numéro de la demande, ou 0.
+    pub wait: RwSignal<u32>,
     pub delegated_until: RwSignal<i64>,
     /// Accueil et apparence, enregistrés un peu après chaque changement.
     pub ui: RwSignal<Ui>,
@@ -68,6 +82,7 @@ pub struct App {
 thread_local! {
     static DELEGATION: RefCell<Option<SignedDelegation>> = const { RefCell::new(None) };
     static FEEDS: RefCell<HashMap<String, (ArcRwSignal<Value>, f64)>> = RefCell::default();
+    static WAITS: Cell<u32> = const { Cell::new(0) };
     static SKEW: RefCell<i64> = const { RefCell::new(0) };
 }
 
@@ -118,6 +133,7 @@ impl App {
             ask: RwSignal::new(None),
             modal: RwSignal::new(None),
             busy: RwSignal::new(false),
+            wait: RwSignal::new(0),
             delegated_until: RwSignal::new(0),
             ui: RwSignal::new(Ui::default()),
             looking: RwSignal::new(false),
@@ -334,7 +350,7 @@ impl App {
             let keys = self.able(|k| ask.iter().all(|x| k.may(&x.2.agent, &x.2.action, &x.2.params, x.3)));
             match self.dialog(keys, ask.iter().map(|x| x.1.clone()).collect(), ask.iter().map(|x| (x.2.clone(), x.3)).collect()).await? {
                 Signed::Direct(l) if l.len() == ask.len() => {
-                    for ((i, doc, ..), s) in ask.into_iter().zip(l) {
+                    for ((i, ..), (doc, s)) in ask.into_iter().zip(l) {
                         out[i] = Some(Envelope { action: doc, proof: Proof::Direct(s) });
                     }
                 }
@@ -405,9 +421,9 @@ impl App {
         let key = js::text(js::session_new().await)?;
         let d = Delegation::new(&key, &js::nonce(), now());
         let doc = d.canonical().map_err(|_| "bad_value")?;
-        let Signed::Direct(l) = self.dialog(keys, vec![doc.clone()], vec![]).await? else { return Err("wrong_action".into()) };
-        let sig = l.into_iter().next().ok_or("wrong_action")?;
-        let s = SignedDelegation { delegation: doc, sig };
+        let Signed::Direct(l) = self.dialog(keys, vec![doc], vec![]).await? else { return Err("wrong_action".into()) };
+        let (delegation, sig) = l.into_iter().next().ok_or("wrong_action")?;
+        let s = SignedDelegation { delegation, sig };
         DELEGATION.set(Some(s.clone()));
         self.delegated_until.set(d.exp);
         Ok(s)
@@ -447,10 +463,25 @@ impl App {
         })
     }
 
-    pub async fn passkey_sign(&self, docs: &[String], able: &[(String, String)]) -> Res<Vec<DirectSig>> {
+    /// Attend une passkey, en le montrant à l'écran tout du long.
+    pub async fn passkey(&self, f: impl Future<Output = Result<JsValue, JsValue>>) -> Res<Value> {
+        let n = WAITS.get() + 1;
+        WAITS.set(n);
+        self.wait.set(n);
+        let r = js::text(f.await);
+        // Une demande remplacée par une autre ne cache pas la nouvelle.
+        if self.wait.get_untracked() == n {
+            self.wait.set(0);
+        }
+        serde_json::from_str(&r?).map_err(|_| "bad_passkey".into())
+    }
+
+    pub async fn passkey_sign(&self, q: &Ask) -> Res<Vec<(String, DirectSig)>> {
         let mut out = Vec::new();
-        for d in docs {
-            out.push(self.passkey_one(d, able).await?);
+        for i in 0..q.docs.len() {
+            let d = q.fresh(i)?;
+            let s = self.passkey_one(&d, &q.keys).await?;
+            out.push((d, s));
         }
         Ok(out)
     }
@@ -460,7 +491,7 @@ impl App {
         let allow: Vec<&str> = keys.iter().map(|k| k.1.as_str()).collect();
         let ch = js::text(js::sha256_b64(doc).await)?;
         let rp = self.session.with_untracked(|s| text_of(&s["rp_id"]));
-        let r: Value = serde_json::from_str(&js::text(js::passkey_get(&rp, &ch, &json!(allow).to_string()).await)?).unwrap_or_default();
+        let r = self.passkey(js::passkey_get(&rp, &ch, &json!(allow).to_string())).await?;
         let g = |k: &str| text_of(&r[k]);
         let key_id = keys.iter().find(|k| k.1 == g("credential")).ok_or("bad_passkey")?.0.clone();
         Ok(DirectSig::Webauthn { key_id, authenticator_data: g("authenticator_data"), client_data_json: g("client_data_json"), signature: g("signature") })
@@ -481,21 +512,27 @@ impl App {
         self.post("/api/sign-key", json!({"key": key, "phrase": proof})).await
     }
 
-    pub async fn phrase_sign(&self, docs: &[String], key: &str, phrase: &str) -> Res<Vec<DirectSig>> {
+    pub async fn phrase_sign(&self, q: &Ask, key: &str, phrase: &str) -> Res<Vec<(String, DirectSig)>> {
         let key_id = key.to_owned();
         let sealed = self.sealed_key(key, phrase).await?;
+        let docs = (0..q.docs.len()).map(|i| q.fresh(i)).collect::<Res<Vec<_>>>()?;
         let mut ch = Vec::new();
-        for d in docs {
+        for d in &docs {
             ch.push(js::text(js::sha256_b64(d).await)?);
         }
         let rp = self.session.with_untracked(|s| text_of(&s["rp_id"]));
         let r: Vec<Value> = serde_json::from_str(&js::text(js::key_sign(&sealed.to_string(), &rp, &json!(ch).to_string()).await)?).unwrap_or_default();
-        Ok(r.iter()
-            .map(|r| DirectSig::Webauthn {
-                key_id: key_id.clone(),
-                authenticator_data: text_of(&r["authenticator_data"]),
-                client_data_json: text_of(&r["client_data_json"]),
-                signature: text_of(&r["signature"]),
+        Ok(docs
+            .into_iter()
+            .zip(&r)
+            .map(|(d, r)| {
+                let s = DirectSig::Webauthn {
+                    key_id: key_id.clone(),
+                    authenticator_data: text_of(&r["authenticator_data"]),
+                    client_data_json: text_of(&r["client_data_json"]),
+                    signature: text_of(&r["signature"]),
+                };
+                (d, s)
             })
             .collect())
     }
