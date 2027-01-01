@@ -36,6 +36,13 @@ fn otp_key(v: &Value) -> impl IntoView + use<> {
     }
 }
 
+/// Deux passkeys dans le même gestionnaire : permis, avec ce que ça coûte.
+pub fn same_place() -> impl IntoView {
+    view! {
+        <p class="muted small">{t("Tu n'as qu'un seul endroit, comme Bitwarden ? Ça marche aussi : enregistre-la comme un nouvel identifiant, sans remplacer celle qui y est déjà. Mais quelqu'un qui ouvre ce gestionnaire aura alors les deux : n'y garde pas le mot de passe du dashboard.", "Only have one place, such as Bitwarden? That works too: save it as a new login, without replacing the one already there. But anyone who opens that manager will then have both: do not keep the dashboard password in it.")}</p>
+    }
+}
+
 fn recovery(next: RwSignal<Value>) -> impl IntoView {
     let saved = RwSignal::new(false);
     view! {
@@ -301,7 +308,8 @@ pub fn setup(st: &Value) -> impl IntoView + use<> {
                 }.into_any(),
                 2 => view! {
                     <h1>{t("Passkey n° 2 : signature", "Passkey 2: signing")}</h1>
-                    <p>{t("C'est elle qui autorise les actions sur tes machines. Mets-la à un autre endroit que la première, si possible une clé matérielle.", "This one authorises actions on your machines. Store it somewhere other than the first, ideally on a hardware key.")}</p>
+                    <p>{t("C'est elle qui autorise les actions sur tes machines. Le plus sûr est de la garder ailleurs que la première, si possible sur une clé matérielle.", "This one authorises actions on your machines. The safest is to keep it somewhere other than the first, ideally on a hardware key.")}</p>
+                    {same_place()}
                     {button(t("Créer la passkey de signature", "Create the signing passkey"), "primary", key)}
                 }.into_any(),
                 _ => recovery(next).into_any(),

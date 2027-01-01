@@ -1334,6 +1334,11 @@ impl Ctx<'_> {
         app.use_nonce(&v.action.nonce, v.action.iat)?;
         let new: Signers = serde_json::from_value(v.action.params).map_err(|_| "bad_value")?;
         new.validate()?;
+        for k in &new.signers {
+            if crate::auth::is_login(app, &k.public_key)? {
+                return Err("same_passkey".into());
+            }
+        }
         if new.rp_id != cur.rp_id || new.origin != cur.origin {
             return Err("bad_value".into());
         }
