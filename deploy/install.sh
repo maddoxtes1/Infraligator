@@ -179,7 +179,7 @@ done
 if [ -f /etc/systemd/system/infra-dash-vpn.service ]; then
   systemctl try-restart infra-dash-vpn || echo "Le VPN n'a pas redémarré : journalctl -u infra-dash-vpn" >&2
 elif [ -n "$name" ] && [ -t 0 ]; then
-  printf "Installer aussi un VPN, pour ouvrir le dashboard de l'extérieur ? (o/N) : "; read -r a
+  printf "Installer aussi un VPN, pour ouvrir le dashboard de l'extérieur ? (o/N) : "; read -r a || a=''
   case $a in
     [oOyY]*) /usr/local/bin/infra-dash vpn || echo "Le VPN n'est pas installé. Pour réessayer : /usr/local/bin/infra-dash vpn" >&2 ;;
   esac
