@@ -111,7 +111,15 @@ pub fn explain(e: &str) -> String {
         "origin_invalid" => {
             t("Ouvre le dashboard par son nom de domaine, pas par une adresse IP.", "Open the dashboard by its domain name, not an IP address.")
         }
-        "NotAllowedError" | "cancelled" => t("Annulé.", "Cancelled."),
+        "cancelled" => t("Annulé.", "Cancelled."),
+        "NotAllowedError" => t(
+            "Ta passkey n'a pas répondu oui : demande fermée, refusée ou trop longue. Tu peux réessayer.",
+            "Your passkey did not approve: the request was closed, refused or took too long. You can try again.",
+        ),
+        "AbortError" => t("Demande arrêtée. Tu peux réessayer.", "Request stopped. You can try again."),
+        "TimeoutError" => {
+            t("Aucune réponse de ta passkey. Recharge la page, puis recommence.", "No answer from your passkey. Reload the page, then start again.")
+        }
         "SecurityError" => t(
             "Le navigateur refuse les passkeys sur cette page. Le plus souvent, il ne fait pas confiance au certificat : une exception (« Accepter le risque ») ne suffit pas, il faut un certificat valable ou importer l'autorité qui l'a signé. Vérifie aussi que l'adresse est la bonne, puis recharge la page.",
             "The browser refuses passkeys on this page. Most often, it does not trust the certificate: an exception (\"Accept the risk\") is not enough; use a valid certificate or import the authority that signed it. Also check the address, then reload the page.",

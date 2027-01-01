@@ -38,22 +38,35 @@ export function remember(k, v) { try { localStorage.setItem(k, v); } catch { /* 
 export function recall(k) { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } }
 
 // --- passkeys ---
+// Une seule demande à la fois, qu'on peut toujours arrêter : une extension peut
+// ne jamais répondre (coffre verrouillé, page ouverte avant sa mise à jour…).
+let asking = null;
+export const passkey_stop = () => asking?.abort();
+async function ask(ms, f) {
+  asking?.abort();
+  const c = new AbortController();
+  asking = c;
+  const late = setTimeout(() => c.abort(new DOMException('', 'TimeoutError')), ms + 3000);
+  const stopped = new Promise((_, no) => c.signal.addEventListener('abort', () => no(c.signal.reason)));
+  try { return await Promise.race([f(c.signal, ms), stopped]); } finally { clearTimeout(late); if (asking === c) asking = null; }
+}
 export async function passkey_create(o) {
   const p = JSON.parse(o);
-  const c = await navigator.credentials.create({ publicKey: {
+  const c = await ask(120000, (signal, timeout) => navigator.credentials.create({ signal, publicKey: {
     challenge: unb64(p.challenge), rp: { id: p.rp_id, name: 'Infra' },
     user: { id: unb64(p.user_id), name: p.user_name, displayName: p.user_name },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }],
-    authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 120000,
+    authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout,
     excludeCredentials: p.exclude.map((id) => ({ type: 'public-key', id: unb64(id) })),
-  } });
+  } }));
   return JSON.stringify({ attestation: b64(c.response.attestationObject), client_data_json: b64(c.response.clientDataJSON) });
 }
 export async function passkey_get(rp, challenge, allow) {
-  const c = await navigator.credentials.get({ publicKey: {
-    challenge: unb64(challenge), rpId: rp, userVerification: 'required', timeout: 120000,
+  // Une action signée n'est valable que 2 minutes : la demande finit avant.
+  const c = await ask(100000, (signal, timeout) => navigator.credentials.get({ signal, publicKey: {
+    challenge: unb64(challenge), rpId: rp, userVerification: 'required', timeout,
     allowCredentials: JSON.parse(allow).map((id) => ({ type: 'public-key', id: unb64(id) })),
-  } });
+  } }));
   const r = c.response;
   return JSON.stringify({ credential: b64(c.rawId), authenticator_data: b64(r.authenticatorData), client_data_json: b64(r.clientDataJSON), signature: b64(r.signature) });
 }

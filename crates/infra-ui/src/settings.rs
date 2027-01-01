@@ -54,7 +54,7 @@ fn remove<F: Future<Output = crate::core::Res<()>> + 'static>(a: App, name: Stri
 
 pub async fn register(a: App, signature: bool, name: &str) -> Result<Value, String> {
     let o = a.config("POST", "/api/passkeys/start", json!({"signature": signature})).await?;
-    let mut c: Value = serde_json::from_str(&js::text(js::passkey_create(&o.to_string()).await)?).map_err(|_| "bad_passkey")?;
+    let mut c = a.passkey(js::passkey_create(&o.to_string())).await?;
     c["signature"] = json!(signature);
     c["name"] = json!(name);
     a.config("POST", "/api/passkeys/finish", c).await

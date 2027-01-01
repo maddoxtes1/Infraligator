@@ -47,6 +47,8 @@ extern "C" {
     pub async fn passkey_create(options: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
     pub async fn passkey_get(rp: &str, challenge: &str, allow: &str) -> Result<JsValue, JsValue>;
+    /// Abandonne la demande de passkey en cours, s'il y en a une.
+    pub fn passkey_stop();
     pub fn new_salt() -> String;
     #[wasm_bindgen(catch)]
     pub async fn password_proof(password: &str, salt: &str) -> Result<JsValue, JsValue>;

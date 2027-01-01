@@ -184,24 +184,73 @@ pub fn sign_view() -> impl IntoView {
     move || a.ask.get().map(|q| view! { <div class="modal sign" role="alertdialog" aria-modal="true"><div>{sign_inner(a, q)}</div></div> })
 }
 
+/// Une passkey est demandée : on le dit, et on donne une sortie si rien ne vient.
+/// Une extension relancée pendant que la page est ouverte (Bitwarden le fait en se
+/// verrouillant) peut ne plus jamais répondre à cette page : il faut la recharger.
+fn waiting(again: impl Fn() + Copy + Send + 'static, label: &'static str) -> impl IntoView {
+    let a = app();
+    let slow = RwSignal::new(false);
+    set_timeout(
+        move || {
+            let _ = slow.try_set(true);
+        },
+        std::time::Duration::from_secs(3),
+    );
+    view! {
+        <div class="note" role="status">
+            <p><b>{t("En attente de ta passkey…", "Waiting for your passkey…")}</b>" "{t("Réponds dans la fenêtre de ton navigateur ou de ton gestionnaire de mots de passe.", "Answer in the window from your browser or your password manager.")}</p>
+            {move || slow.get().then(|| view! {
+                <p>{t("Rien ne s'ouvre ? Ton gestionnaire (Bitwarden, Vaultwarden…) a sans doute perdu le lien avec cette page, ouverte depuis un moment. Recharge-la, puis recommence.", "Nothing opens? Your password manager (Bitwarden, Vaultwarden…) has probably lost its link with this page, open for a while. Reload it, then start again.")}
+                    {(!a.terms.with(Vec::is_empty)).then(|| t(" Les terminaux ouverts seront fermés.", " Open terminals will be closed."))}</p>
+                <div class="row"><button type="button" on:click=move |_| { let _ = window().location().reload(); }>{t("Recharger la page", "Reload the page")}</button>
+                    <button type="button" class="link" on:click=move |_| again()>{label}</button></div>
+            })}
+        </div>
+    }
+}
+
+/// La même attente, hors de la fenêtre de signature : connexion, installation,
+/// nouvelle clé.
+pub fn wait_view() -> impl IntoView {
+    let a = app();
+    move || {
+        (a.wait.get() != 0 && a.ask.with(Option::is_none))
+            .then(|| view! { <div class="wait">{waiting(js::passkey_stop, t("Arrêter pour réessayer", "Stop, to try again"))}</div> })
+    }
+}
+
 fn sign_inner(a: App, q: Ask) -> impl IntoView {
     let pasted = Text::default();
     let err = RwSignal::new(None::<String>);
     let reply = q.reply;
     let docs = StoredValue::new(q.docs.clone());
     let keys = StoredValue::new(q.keys.clone());
+    let all = StoredValue::new(q.clone());
     let which = RwSignal::new(q.keys.first().map(|k| k.0.clone()).unwrap_or_default());
-    let use_key = move |_| {
+    let busy = RwSignal::new(false);
+    // Un nouvel essai remplace l'ancien : sa réponse, même bonne, est ignorée.
+    let round = StoredValue::new(0u32);
+    let use_key = move || {
+        round.update_value(|n| *n += 1);
+        let n = round.get_value();
+        busy.set(true);
+        err.set(None);
         spawn_local(async move {
-            match a.passkey_sign(&docs.get_value(), &keys.get_value()).await {
+            let r = a.passkey_sign(&all.get_value()).await;
+            if round.try_get_value() != Some(n) {
+                return;
+            }
+            busy.set(false);
+            match r {
                 Ok(s) => reply.run(Ok(Signed::Direct(s))),
                 Err(e) => err.set(Some(explain(&e))),
             }
         })
     };
+    // Fenêtre fermée : plus rien ne doit pouvoir être signé pour elle.
+    on_cleanup(js::passkey_stop);
     let by_code = a.by_code();
     let phrase = Text::default();
-    let busy = RwSignal::new(false);
     let use_code = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
         if busy.get_untracked() {
@@ -210,7 +259,7 @@ fn sign_inner(a: App, q: Ask) -> impl IntoView {
         busy.set(true);
         err.set(None);
         spawn_local(async move {
-            let r = a.phrase_sign(&docs.get_value(), &which.get_untracked(), &phrase.get_untracked()).await;
+            let r = a.phrase_sign(&all.get_value(), &which.get_untracked(), &phrase.get_untracked()).await;
             busy.set(false);
             match r {
                 Ok(s) => reply.run(Ok(Signed::Direct(s))),
@@ -254,10 +303,11 @@ fn sign_inner(a: App, q: Ask) -> impl IntoView {
             <div class="row between">
                 <button type="button" on:click=move |_| reply.run(Err("cancelled".into()))>{t("Annuler", "Cancel")}</button>
                 {(by_code && has_key).then(|| view! { <button type="submit" class="primary" disabled=busy>{t("Confirmer", "Confirm")}</button> })}
-                {(has_key && !by_code).then(|| view! { <button type="button" class="primary" on:click=use_key>{t("Signer avec ma passkey", "Sign with my passkey")}</button> })}
+                {(has_key && !by_code).then(|| view! { <button type="button" class="primary" disabled=busy on:click=move |_| use_key()>{move || if busy.get() { t("En attente…", "Waiting…") } else { t("Signer avec ma passkey", "Sign with my passkey") }}</button> })}
             </div>
         </form>
-        {move || err.get().map(|e| view! { <p class="note bad">{e}</p> })}
+        {move || (busy.get() && !by_code).then(|| waiting(use_key, t("Réessayer", "Try again")))}
+        {move || err.get().map(|e| view! { <p class="note bad" role="alert">{e}</p> })}
         {one.then(|| view! {
             <details>
                 <summary>{t("Signer depuis un terminal (infra-sign)", "Sign from a terminal (infra-sign)")}</summary>

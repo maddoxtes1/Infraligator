@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LicenseRef-Commons-Clause
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! Installation, connexion et récupération.
-use crate::core::{Res, app, call, text_of};
+use crate::core::{App, Res, app, call, text_of};
 use crate::js;
 use crate::text::{explain, lang, set_lang, t};
 use crate::widgets::{Text, button, check, field, select};
@@ -12,8 +12,8 @@ async fn public(path: &str, body: Value) -> Res<Value> {
     call("POST", path, json!({"content-type": "application/json"}), Some(body.to_string())).await
 }
 
-async fn create(o: &Value) -> Res<Value> {
-    serde_json::from_str(&js::text(js::passkey_create(&o.to_string()).await)?).map_err(|_| "bad_passkey".into())
+async fn create(a: App, o: &Value) -> Res<Value> {
+    a.passkey(js::passkey_create(&o.to_string())).await
 }
 
 /// Clé à ajouter dans une application de codes (Google Authenticator,
@@ -276,7 +276,7 @@ pub fn setup(st: &Value) -> impl IntoView + use<> {
         Ok(())
     };
     let key = move || async move {
-        let mut c = create(&next.get_untracked()).await?;
+        let mut c = create(a, &next.get_untracked()).await?;
         c["code"] = json!(code.get_untracked());
         let r = public("/api/setup/passkey", c).await?;
         if r["next"].is_object() {
@@ -332,8 +332,7 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
         err.set(None);
         let r: Res<()> = async {
             let r = public("/api/login/password", json!({"password": pw.get_untracked()})).await?;
-            let s = js::text(js::passkey_get(&text_of(&r["rp_id"]), &text_of(&r["challenge"]), &r["allow"].to_string()).await)?;
-            let mut s: Value = serde_json::from_str(&s).map_err(|_| "bad_passkey")?;
+            let mut s = a.passkey(js::passkey_get(&text_of(&r["rp_id"]), &text_of(&r["challenge"]), &r["allow"].to_string())).await?;
             s["pending"] = r["pending"].clone();
             s["utc_offset"] = json!(js::utc_offset());
             public("/api/login/passkey", s).await?;
@@ -346,7 +345,7 @@ pub fn login(st: &Value) -> impl IntoView + use<> {
     };
     let reset = move || async move {
         let o = public("/api/recover/start", json!({"code": code.get_untracked()})).await?;
-        let mut c = create(&o).await?;
+        let mut c = create(a, &o).await?;
         c["code"] = json!(code.get_untracked());
         public("/api/recover/finish", c).await?;
         a.say(t("Nouvelle passkey enregistrée : connecte-toi.", "New passkey registered: log in."));
