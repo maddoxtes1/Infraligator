@@ -260,7 +260,7 @@ mod tests {
             "example.com",
             "infra.local",
             "a.infra.local",
-            "10.50.0.110",
+            "192.0.2.110",
             "https://infra.example.com",
             "infra.example.com/",
             "infra.example.com.",

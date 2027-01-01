@@ -48,7 +48,11 @@ Une page qui commande tous tes serveurs est aussi la première qu'un pirate voud
 
 **Le dashboard ne doit pas être accessible depuis Internet.** Pas de port ouvert vers lui sur ta box, pas de tunnel public (Cloudflare Tunnel, par exemple), pas de page joignable de l'extérieur.
 
-Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à un VPN qui arrive chez toi, comme WireGuard, puis ouvre le dashboard. Infraligator ne peut pas vérifier ça à ta place : c'est à toi de bien régler ton réseau.
+Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à un VPN qui arrive chez toi, puis ouvre le dashboard. Infraligator ne peut pas vérifier le reste de ton réseau à ta place : c'est à toi de bien le régler.
+
+### Le VPN inclus
+
+Si tu n'as pas déjà un VPN, Infraligator peut installer et régler WireGuard lui-même sur le serveur du dashboard. Il ne mène qu'au dashboard, pas au reste de ton réseau.
 
 ## Ce qu'il fait
 
@@ -63,7 +67,7 @@ Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à 
 
 Il envoie aussi des **alertes** (ntfy, Discord, courriel, navigateur), garde un **journal** de chaque action sur chaque machine, et fait une **sauvegarde chiffrée** chaque nuit.
 
-**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows ou un NAS autre qu'Unraid.
+**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows, TrueNAS ou Synology.
 
 **Ce que ça installe** : un service `infra-agent` sur chaque machine. Il a accès à Docker, ce qui vaut root. Une petite partie, lancée en root, exécute les actions après avoir vérifié la signature. L'agent n'appelle jamais le dashboard et n'accepte que son adresse.
 

@@ -76,7 +76,8 @@ if [ -z "$update" ] && [ -n "$had" ]; then
 fi
 
 # Tout ce qui touche au dossier du dashboard se fait avec son compte, pas en root.
-as() { (cd / && runuser -u infra-dash -- "$@"); }
+# `setsid` : détaché de ce terminal, ce compte ne peut rien y taper à la place de root.
+as() { (cd / && setsid -w runuser -u infra-dash -- "$@"); }
 units='infra-dash.service infra-dash-update.path infra-dash-update.service infra-dash-cert.service infra-dash-cert.timer'
 files() {
   install -o root -g root -m 755 infra-dash /usr/local/bin/infra-dash.new
@@ -175,6 +176,15 @@ until as test -f $data/ready 2>/dev/null; do
   [ $i -lt 30 ] || { journalctl -u infra-dash -n 20 --no-pager -o cat; echo "Le dashboard n'a pas démarré." >&2; exit 1; }
   sleep 0.5
 done
+# Le VPN suit l'adresse et le nom du dashboard.
+if [ -f /etc/systemd/system/infra-dash-vpn.service ]; then
+  systemctl try-restart infra-dash-vpn || echo "Le VPN n'a pas redémarré : journalctl -u infra-dash-vpn" >&2
+elif [ -n "$name" ] && [ -t 0 ]; then
+  printf "Installer aussi un VPN, pour ouvrir le dashboard de l'extérieur ? (o/N) : "; read -r a || a=''
+  case $a in
+    [oOyY]*) /usr/local/bin/infra-dash vpn || echo "Le VPN n'est pas installé. Pour réessayer : /usr/local/bin/infra-dash vpn" >&2 ;;
+  esac
+fi
 echo
 echo "=== Le dashboard est en marche ==="
 if ! systemctl is-active -q systemd-journald; then

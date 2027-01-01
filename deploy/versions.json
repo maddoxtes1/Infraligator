@@ -2,9 +2,19 @@
   "v": 1,
   "releases": [
     {
-      "version": "0.10.1104",
-      "date": "2026-12-31",
+      "version": "0.10.1105",
+      "date": "2027-01-01",
       "fr": [
+        "VPN : « infra-dash vpn » sur le serveur installe un VPN WireGuard et montre un QR code pour chaque appareil. Il mène seulement au dashboard, pas au reste de ton réseau.",
+        "Installation : une mauvaise réponse est redemandée, le code d'installation s'affiche toujours à la fin, et tu peux choisir un sous-domaine à toi.",
+        "Ajouter un PC ou un téléphone : « infra-dash device » demande lequel, puis dit quoi coller et où.",
+        "Ajouter une machine : Fedora, Rocky, Arch, openSUSE et les autres Linux avec systemd. Une étape à la fois, et la commande marche aussi avec un compte sudo.",
+        "Docker : une case l'installe en même temps que l'agent. Sur une machine qui n'en a pas, il n'est plus montré, et il apparaît tout seul s'il est installé plus tard.",
+        "Passkeys : celle de connexion et celle de signature peuvent être gardées au même endroit, comme Bitwarden. Ce sont toujours deux clés différentes, et celle de connexion ne peut jamais signer.",
+        "Signature : l'attente de ta passkey est montrée, et tu peux l'arrêter ou recommencer. Une fenêtre restée ouverte longtemps signe quand même.",
+        "Terminal : s'il ne s'ouvre pas, la fenêtre dit pourquoi et quoi faire. Il n'est plus proposé pour un docker sans shell.",
+        "Listes : le disque montré est le disque principal, ou celui qui est trop plein.",
+        "Sur le serveur, les commandes « infra-dash admin », « backup » et « audit verify » marchent maintenant après une installation normale.",
         "Mot de passe oublié : « infra-dash admin reset-password » sur le serveur donne un code valable 15 minutes pour en choisir un nouveau. Tes codes à 6 chiffres ou ta passkey restent demandés.",
         "Journal : une connexion refusée dit si c'était le mot de passe ou le code. La page, elle, ne le dit à personne.",
         "Page Versions : chaque version dit si elle est « En test » ou « Vérifiée ». Le nom garde « beta » jusqu'à la 1.0.0.",
@@ -33,6 +43,16 @@
         "Les licences de tous les composants sont jointes à chaque version."
       ],
       "en": [
+        "VPN: \"infra-dash vpn\" on the server installs a WireGuard VPN and shows a QR code for each device. It only leads to the dashboard, not to the rest of your network.",
+        "Installation: a wrong answer is asked again, the setup code is always shown at the end, and you can choose a subdomain of your own.",
+        "Adding a PC or a phone: \"infra-dash device\" asks which one, then says what to paste and where.",
+        "Adding a machine: Fedora, Rocky, Arch, openSUSE and other Linux systems with systemd. One step at a time, and the command also works with a sudo account.",
+        "Docker: a checkbox installs it along with the agent. On a machine without it, it is no longer shown, and it appears by itself if installed later.",
+        "Passkeys: the login one and the signing one can be kept in the same place, such as Bitwarden. They are still two different keys, and the login one can never sign.",
+        "Signing: waiting for your passkey is shown, and you can stop it or start again. A window left open for a long time still signs.",
+        "Terminal: if it does not open, the window says why and what to do. It is no longer offered for a container without a shell.",
+        "Lists: the disk shown is the main disk, or the one that is too full.",
+        "On the server, the \"infra-dash admin\", \"backup\" and \"audit verify\" commands now work after a normal installation.",
         "Forgotten password: \"infra-dash admin reset-password\" on the server gives a code valid for 15 minutes to choose a new one. Your 6-digit codes or your passkey are still required.",
         "Log: a refused login says whether it was the password or the code. The page itself tells no one.",
         "Versions page: each version says whether it is \"In testing\" or \"Verified\". The name keeps \"beta\" until 1.0.0.",
