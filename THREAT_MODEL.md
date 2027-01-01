@@ -44,7 +44,7 @@ Le mot de passe et la phrase ne sont jamais envoyés au serveur : la page en env
 
 ## Nom interne et certificat fait par le serveur
 
-Le certificat racine que tu ajoutes sur tes appareils ne vaut que pour **un seul nom**, en `.internal` ou `.home.arpa`.
+Le certificat racine que tu ajoutes sur tes appareils ne vaut que pour **un seul nom** et ce qui est dessous : en `.internal`, en `.home.arpa`, ou un sous-domaine à toi.
 
 - **Si sa clé est volée**, quelqu'un peut imiter ce nom-là, et aucun autre site. Il doit en plus contrôler ton réseau ou ton DNS.
 - **Seul root peut lire cette clé.** Le dashboard ne le peut pas.
