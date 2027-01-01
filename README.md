@@ -52,17 +52,7 @@ Il doit rester sur ton réseau privé. De l'extérieur, connecte-toi d'abord à 
 
 ### Le VPN inclus
 
-Si tu n'as pas déjà un VPN, Infraligator peut installer et régler WireGuard lui-même, avec le DNS. Sur le serveur du dashboard, en root :
-
-```
-/usr/local/bin/infra-dash vpn
-```
-
-Il demande l'adresse de ta maison, puis le nom de chaque appareil, et affiche un QR code à scanner avec l'app WireGuard. Le dashboard s'ouvre ensuite par son nom, sans toucher au fichier hosts.
-
-- **Ce qu'il te reste à faire** : rediriger un seul port de ton routeur, UDP 51820, vers ce serveur. Et si ton adresse publique change, un nom qui la suit (DDNS).
-- **Il ne mène qu'au dashboard**, pas au reste de ton réseau. Le reste de ta navigation ne passe pas par lui, sauf les questions DNS.
-- **Il faut un dashboard ouvert par un nom**, sur Debian ou Ubuntu. Dans un conteneur Proxmox, l'hôte doit avoir le module WireGuard : la commande te dit quoi taper s'il manque.
+Si tu n'as pas déjà un VPN, Infraligator peut installer et régler WireGuard lui-même sur le serveur du dashboard. Il ne mène qu'au dashboard, pas au reste de ton réseau.
 
 ## Ce qu'il fait
 
@@ -77,7 +67,7 @@ Il demande l'adresse de ta maison, puis le nom de chaque appareil, et affiche un
 
 Il envoie aussi des **alertes** (ntfy, Discord, courriel, navigateur), garde un **journal** de chaque action sur chaque machine, et fait une **sauvegarde chiffrée** chaque nuit.
 
-**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows ou un NAS autre qu'Unraid.
+**Ce qu'il ne fait pas** : créer ou supprimer une VM, changer les règles du pare-feu, lancer une commande libre, installer des mises à jour tout seul, gérer plusieurs personnes (un seul compte pour l'instant), suivre Windows, TrueNAS ou Synology.
 
 **Ce que ça installe** : un service `infra-agent` sur chaque machine. Il a accès à Docker, ce qui vaut root. Une petite partie, lancée en root, exécute les actions après avoir vérifié la signature. L'agent n'appelle jamais le dashboard et n'accepte que son adresse.
 

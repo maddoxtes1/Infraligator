@@ -98,7 +98,8 @@ fn open(cfg: Settings) -> Result<Shared, BoxError> {
 const ENV_FILE: &str = "/etc/infra-dash.env";
 
 /// Installé par install.sh, et lancé à la main en root : recommence avec le compte
-/// et les réglages du service. Root n'ouvre jamais un fichier du dashboard.
+/// et les réglages du service. Root n'ouvre jamais un fichier du dashboard, et
+/// `setsid` détache ce compte du terminal : il ne peut rien y taper pour root.
 fn as_service(args: &[String]) -> Result<bool, BoxError> {
     use std::os::unix::fs::MetadataExt;
     if std::env::var_os("INFRA_DASH_DATA").is_some() || std::fs::metadata("/proc/self")?.uid() != 0 {
@@ -106,14 +107,14 @@ fn as_service(args: &[String]) -> Result<bool, BoxError> {
     }
     let Ok(env) = std::fs::read_to_string(ENV_FILE) else { return Ok(false) };
     let vars = env.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.starts_with("INFRA_DASH_"));
-    let s = std::process::Command::new("runuser")
-        .args(["-u", "infra-dash", "--"])
+    let s = std::process::Command::new("setsid")
+        .args(["-w", "runuser", "-u", "infra-dash", "--"])
         .arg(std::env::current_exe()?)
         .args(args)
         .envs(vars)
         .current_dir("/")
         .status()
-        .map_err(|e| format!("runuser : {e}"))?;
+        .map_err(|e| format!("setsid : {e}"))?;
     if s.success() { Ok(true) } else { std::process::exit(s.code().unwrap_or(1)) }
 }
 

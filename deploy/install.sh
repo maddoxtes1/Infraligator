@@ -76,7 +76,8 @@ if [ -z "$update" ] && [ -n "$had" ]; then
 fi
 
 # Tout ce qui touche au dossier du dashboard se fait avec son compte, pas en root.
-as() { (cd / && runuser -u infra-dash -- "$@"); }
+# `setsid` : détaché de ce terminal, ce compte ne peut rien y taper à la place de root.
+as() { (cd / && setsid -w runuser -u infra-dash -- "$@"); }
 units='infra-dash.service infra-dash-update.path infra-dash-update.service infra-dash-cert.service infra-dash-cert.timer'
 files() {
   install -o root -g root -m 755 infra-dash /usr/local/bin/infra-dash.new
