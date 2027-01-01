@@ -12,9 +12,9 @@ const replies = {
 window.WebSocket = class {
   constructor(url) {
     this.at = url.endsWith('/docker') ? 'root@conteneur:/# ' : url.endsWith('/unraid') ? 'root@Tower:~# ' : 'admin@apercu:~$ '; this.readyState = 0; this.line = '';
-    setTimeout(() => { this.readyState = 1; this.onopen(); this.print('Terminal simulé : tape « help ».\r\n' + this.prompt()); }, 400);
+    setTimeout(() => { this.readyState = 1; this.onmessage({ data: 'ready' }); this.print('Terminal simulé : tape « help ».\r\n' + this.prompt()); }, 400);
   }
-  close() { if (this.readyState < 3) { this.readyState = 3; this.onclose(); } }
+  close() { if (this.readyState < 3) { this.readyState = 3; this.onclose?.({ code: 1000, reason: '' }); } }
   prompt() { return this.at; }
   print(s) { this.onmessage({ data: new TextEncoder().encode(s) }); }
   send(d) {
@@ -23,7 +23,7 @@ window.WebSocket = class {
       if (c === '\r') {
         const cmd = this.line.trim(); this.line = '';
         this.print('\r\n');
-        if (cmd === 'exit') { this.readyState = 3; this.onclose(); return; }
+        if (cmd === 'exit') { this.readyState = 3; this.onclose?.({ code: 1000, reason: '' }); return; }
         const r = Object.hasOwn(replies, cmd) ? replies[cmd] : cmd && `${cmd} : non simulé dans l'aperçu`;
         this.print((r ? (cmd === 'clear' ? r : `${r}\r\n`) : '') + this.prompt());
       } else if (c === '\x7f') {

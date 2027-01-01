@@ -8,7 +8,7 @@ use crate::js;
 use crate::list::{CROSS, icon as line};
 use crate::text::{explain, no_shell, power_word, t};
 use crate::widgets::{badge, button, free, open_modal, x_head};
-use leptos::ev::PointerEvent;
+use crate::win::{Drag, raise};
 use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -88,6 +88,19 @@ fn show(a: App, machine: String) {
     }
 }
 
+/// Depuis une config : le terminal déjà ouvert sur cette machine, sinon un nouveau.
+pub fn near(a: App, machine: String) {
+    let mine = |x: &Term| x.machine == machine && matches!(x.kind, Kind::Ssh(_) | Kind::Host);
+    let Some(x) = a.terms.with_untracked(|l| l.iter().rfind(|x| mine(x)).cloned()) else { return open(a, machine) };
+    x.small.set(false);
+    raise(x.front);
+    if x.st.get_untracked() == State::Closed {
+        start(a, x);
+    } else {
+        js::term_focus(&id(x.n));
+    }
+}
+
 /// Un terminal dans un docker : une signature directe à chaque fois.
 pub fn inside(a: App, machine: String, name: String) {
     if let Some(x) = add(a, machine, Kind::Docker(name), String::new()) {
@@ -105,7 +118,7 @@ pub fn logs(a: App, machine: String, name: String) {
     if let Some(x) = a.terms.get_untracked().into_iter().find(|x| x.machine == machine && x.kind == kind) {
         a.close();
         x.small.set(false);
-        return raise(a, &x);
+        return raise(x.front);
     }
     a.run(async move {
         let first = text_of(&a.read(&machine, &logs_path(&name)).await?["logs"]);
@@ -144,8 +157,8 @@ fn add(a: App, machine: String, kind: Kind, text: String) -> Option<Term> {
             err: RwSignal::new(None),
             never: RwSignal::new(false),
             small: RwSignal::new(false),
-            at: RwSignal::new((40.0 + k * 34.0, 90.0 + k * 34.0)),
-            front: RwSignal::new(n),
+            at: RwSignal::new(crate::win::beside(a).map_or((40.0 + k * 34.0, 90.0 + k * 34.0), |(x, y)| (x + k * 20.0, (y - k * 20.0).max(40.0)))),
+            front: RwSignal::new(crate::win::above()),
         };
         a.terms.update(|l| l.push(x.clone()));
         a.close();
@@ -231,43 +244,20 @@ fn help(a: App, name: String, unraid: bool) {
 pub fn layer() -> impl IntoView {
     let a = app();
     view! {
-        <div class="wins"><For each=move || a.terms.get() key=|x| x.n let(x)>{window_view(a, x)}</For></div>
-        {move || a.terms.with(|l| !l.is_empty()).then(|| view! { <div class="dock" role="toolbar" aria-label=t("Fenêtres ouvertes", "Open windows")>
+        <div class="wins"><For each=move || a.terms.get() key=|x| x.n let(x)>{window_view(a, x)}</For>{crate::win::panes(a)}</div>
+        {move || (a.terms.with(|l| !l.is_empty()) || a.panes.with(|l| !l.is_empty())).then(|| view! { <div class="dock" role="toolbar" aria-label=t("Fenêtres ouvertes", "Open windows")>{crate::win::dock(a)}
             <For each=move || a.terms.get() key=|x| x.n let(x)>{ let (y, small, st, n) = (match x.kind { Kind::Logs(_) => format!("{} · {}", x.name, t("journaux", "logs")), _ => x.name.clone() }, x.small, x.st, x.n); let z = x.clone(); view! {
-                <button type="button" class:primary=move || !small.get() on:click=move |_| { small.update(|s| *s = !*s); if !small.get_untracked() { raise(a, &z); js::term_focus(&id(n)); } }>
+                <button type="button" class:primary=move || !small.get() on:click=move |_| { small.update(|s| *s = !*s); if !small.get_untracked() { raise(z.front); js::term_focus(&id(n)); } }>
                     <i aria-hidden="true">{move || match st.get() { State::Open => "●", State::Wait => "…", State::Closed => "○" }}</i>{y}</button>
             } }</For>
         </div> })}
     }
 }
 
-fn raise(a: App, x: &Term) {
-    let top = a.terms.with_untracked(|l| l.iter().map(|x| x.front.get_untracked()).max().unwrap_or(0));
-    if x.front.get_untracked() < top || a.terms.with_untracked(Vec::len) == 1 {
-        x.front.set(top + 1);
-    }
-}
-
 fn window_view(a: App, x: Term) -> impl IntoView {
     let (at, small, st, err, never, n, front) = (x.at, x.small, x.st, x.err, x.never, x.n, x.front);
-    let grab = StoredValue::new(None::<(f64, f64)>);
-    let down = move |e: PointerEvent| {
-        if event_target::<leptos::web_sys::Element>(&e).closest("button").ok().flatten().is_some() {
-            return;
-        }
-        let (px, py) = at.get_untracked();
-        grab.set_value(Some((f64::from(e.client_x()) - px, f64::from(e.client_y()) - py)));
-        js::hold(&event_target(&e), e.pointer_id());
-    };
-    let slide = move |e: PointerEvent| {
-        if let Some((dx, dy)) = grab.get_value() {
-            // La barre de titre ne sort jamais de l'écran.
-            let w = window().inner_width().ok().and_then(|w| w.as_f64()).unwrap_or(800.0);
-            let h = window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(600.0);
-            at.set(((f64::from(e.client_x()) - dx).clamp(-200.0, w - 160.0), (f64::from(e.client_y()) - dy).clamp(0.0, h - 60.0)));
-        }
-    };
-    let (x1, x2, x3) = (x.clone(), x.clone(), x.clone());
+    let drag = Drag::new(at);
+    let (x2, x3) = (x.clone(), x.clone());
     let read = matches!(x.kind, Kind::Logs(_));
     let label = format!("{} {}", if read { t("Journaux de", "Logs of") } else { "Terminal" }, x.name);
     let host = a.machine(&x.machine).map(|m| text_of(&m["name"])).unwrap_or_default();
@@ -292,8 +282,8 @@ fn window_view(a: App, x: Term) -> impl IntoView {
         if ["off", "starting", "stopping", "restarting"].contains(&p.as_str()) { p } else { String::new() }
     });
     view! {
-        <div class="win" class:off=small role="dialog" aria-label=label style:left=move || format!("{}px", at.get().0) style:top=move || format!("{}px", at.get().1) style:z-index=move || (12 + front.get().min(100_000)).to_string() on:pointerdown=move |_| raise(a, &x1)>
-            <div class="win-head" on:pointerdown=down on:pointermove=slide on:pointerup=move |_| grab.set_value(None) on:pointercancel=move |_| grab.set_value(None)>
+        <div class="win" class:off=small role="dialog" aria-label=label style:left=move || format!("{}px", at.get().0) style:top=move || format!("{}px", at.get().1) style:z-index=move || (12 + front.get().min(100_000)).to_string() on:pointerdown=move |_| raise(front)>
+            <div class="win-head" on:pointerdown=move |e| drag.down(&e) on:pointermove=move |e| drag.slide(&e) on:pointerup=move |_| drag.up() on:pointercancel=move |_| drag.up()>
                 <b title=x.name.clone()>{x.name.clone()}</b><span class="muted small" title=sub.clone()>{sub.clone()}</span>
                 {(!read).then(|| view! { {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed if never.get() => badge("", t("Pas de terminal", "No terminal")), State::Closed if down_box.get() => badge("", t("Docker arrêté", "Container stopped")), State::Closed => badge("", t("Fermé", "Closed")) }} })}
                 <span class="push row tight">

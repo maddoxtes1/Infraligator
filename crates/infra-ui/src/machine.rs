@@ -241,6 +241,10 @@ fn list(s: Text) -> Value {
 
 /// Config d'une machine, dans une fenêtre.
 pub fn settings(a: App, id: String) {
+    let key = format!("machine/{id}");
+    if crate::win::front(a, &key, None) {
+        return;
+    }
     // Au premier chargement de la page, la liste n'est pas encore arrivée.
     leptos::task::spawn_local(async move {
         for _ in 0..50 {
@@ -251,8 +255,8 @@ pub fn settings(a: App, id: String) {
         }
         let Some(m) = a.machine(&id) else { return a.failed("unknown_machine") };
         let title = format!("{} {}", t("Config de", "Settings of"), text_of(&m["name"]));
-        let (key, m) = free(|| (StoredValue::new(id), Memo::new(move |_| m.clone())));
-        panel(a, title, move || settings_view(a, key, m));
+        let (at, m) = free(|| (StoredValue::new(id), Memo::new(move |_| m.clone())));
+        crate::win::open(a, key, move || title.clone(), move || at.get_value(), false, move |_| settings_view(a, at, m));
     });
 }
 
@@ -301,6 +305,8 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
     let off = v["power"] == "off";
     let enabled = !off && v["live"]["data"]["health"]["actions_enabled"] == true;
     let sig = Text::default();
+    // Deux machines ouvertes : chacune a son propre champ de fichier.
+    let bin = StoredValue::new(format!("agentbin-{}", key.get_value()));
     view! {
         <div class="grid wide">
         <div class="card"><h2>{t("Dans le dashboard", "In the dashboard")}</h2>
@@ -353,9 +359,9 @@ fn settings_view(a: App, key: StoredValue<String>, m: Memo<Value>) -> impl IntoV
             {crate::settings::machine_policy(a, key.get_value())}
             <div class="card"><h2>{t("Mettre à jour l'agent", "Update the agent")}</h2><p class="small muted">{t("Le plus simple : la page ", "Easiest: the ")}<a href="/versions">"Versions"</a>{t(". Ici, avec un fichier à toi.", " page. Here, with a file of your own.")}</p>
                 {if v["live"]["data"]["health"]["remote_update"] == true { view! {
-                    <label class="field"><span>{t("Binaire infra-agent", "infra-agent binary")}</span><input type="file" id="agentbin" /></label>
+                    <label class="field"><span>{t("Binaire infra-agent", "infra-agent binary")}</span><input type="file" id=bin.get_value() /></label>
                     {area(t("Contenu du fichier .minisig", "Contents of the .minisig file"), sig)}
-                    {button(t("Signer et envoyer", "Sign and send"), "", move || async move { let id = key.get_value(); send_file(a, id.clone(), "agentbin", "agent.update", &id, json!({"minisig": sig.get_untracked()})).await })}
+                    {button(t("Signer et envoyer", "Sign and send"), "", move || async move { let id = key.get_value(); send_file(a, id.clone(), &bin.get_value(), "agent.update", &id, json!({"minisig": sig.get_untracked()})).await })}
                 }.into_any() } else { view! { <p class="muted small">{t("Cet agent se met à jour sur la machine : « infra-agent update FICHIER ».", "This agent is updated on the machine: \"infra-agent update FILE\".")}</p> }.into_any() }}
             </div>
         }.into_any() } else if off { view! { <div class="card"><p>{t("Machine arrêtée : démarre-la pour changer les réglages gardés sur elle.", "Machine off: start it to change the settings kept on it.")}</p></div> }.into_any() } else if on_pve { view! { <div class="card"><p>{t("Cet agent lit seulement. Aucune action ne peut y être autorisée, ni d'ici ni sur Proxmox.", "This agent only reads. No action can be allowed on it, neither from here nor on Proxmox.")}</p></div> }.into_any() } else { view! { <div class="card"><p>{t("Cette machine est en lecture seule. Pour autoriser les actions, mets « actions_enabled » à true dans /etc/infra-agent/config.json, sur la machine.", "This machine is read-only. To allow actions, set \"actions_enabled\" to true in /etc/infra-agent/config.json, on the machine.")}</p></div> }.into_any() }}

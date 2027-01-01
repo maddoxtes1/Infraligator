@@ -2,7 +2,7 @@
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! État partagé, appels à l'API et signatures.
 use crate::js;
-use crate::text::explain;
+use crate::text::{explain, t};
 use infra_proto::action::{Action, DASHBOARD, Level, MAX_LIFETIME, required_level, requires_direct};
 use infra_proto::envelope::{Delegation, DirectSig, Envelope, Proof, SignedDelegation};
 use infra_proto::layout::{Links, Ui};
@@ -77,6 +77,8 @@ pub struct App {
     pub looking: RwSignal<bool>,
     /// Terminaux ouverts : ils survivent aux changements de page.
     pub terms: RwSignal<Vec<crate::term::Term>>,
+    /// Fenêtres de config flottantes.
+    pub panes: RwSignal<Vec<crate::win::Pane>>,
 }
 
 thread_local! {
@@ -138,6 +140,7 @@ impl App {
             ui: RwSignal::new(Ui::default()),
             looking: RwSignal::new(false),
             terms: RwSignal::default(),
+            panes: RwSignal::default(),
         }
     }
 
@@ -239,6 +242,7 @@ impl App {
         let busy = || {
             self.busy.get_untracked()
                 || self.terms.with_untracked(|l| !l.is_empty())
+                || self.panes.with_untracked(|l| !l.is_empty())
                 || document().query_selector(".modal,.editing,input:focus,textarea:focus").ok().flatten().is_some()
         };
         if !server.is_empty() && server != VERSION && js::recall("reloaded") != server && !busy() {
@@ -437,6 +441,12 @@ impl App {
 
     async fn dialog(&self, keys: Vec<(String, String)>, docs: Vec<String>, actions: Vec<(Action, Level)>) -> Res<Signed> {
         let ask = self.ask;
+        // Les fenêtres flottantes laissent lancer deux choses à la fois. Une demande
+        // ne remplace jamais celle déjà à l'écran : on signerait autre chose que ce
+        // qu'on vient de lire.
+        if ask.with_untracked(Option::is_some) {
+            return Err(t("Réponds d'abord à la signature déjà ouverte, puis recommence.", "First answer the signature already open, then start again.").into());
+        }
         let slot: Rc<RefCell<Option<Resolve>>> = Rc::default();
         let s2 = slot.clone();
         let p = leptos::web_sys::js_sys::Promise::new(&mut |ok, _| *s2.borrow_mut() = Some(ok));
