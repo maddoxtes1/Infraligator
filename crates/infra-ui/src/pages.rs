@@ -2,7 +2,7 @@
 // Copyright 2026 les auteurs d'Infraligator (voir NOTICE)
 //! Vue d'ensemble, alertes, intégrations, sondes, mises à jour, journal.
 use crate::core::{App, app, text_of};
-use crate::list::{BIN, Group, Kit, List, PENCIL, PLUS, Power, Row, SCREEN, Stat, State, add_menu, drawer_head, key_button};
+use crate::list::{BIN, Group, Kit, List, PENCIL, PLUS, Power, Row, SCREEN, Stat, State, drawer_head, key_button};
 use crate::parts::arr;
 use crate::text::{bytes, explain, move_word, power_word, span, t, word};
 use crate::widgets::{
@@ -564,19 +564,7 @@ pub fn machines(first: &str, set: bool) -> impl IntoView + use<> {
         },
         drawer,
     };
-    let kinds = vec![
-        ("new", t("Une machine", "A machine"), t("Debian, Ubuntu, Fedora, Arch… par son adresse IP", "Debian, Ubuntu, Fedora, Arch… by its IP address")),
-        ("pve", t("Une VM de Proxmox", "A Proxmox VM"), t("Choisis dans la liste de tes VM", "Pick from the list of your VMs")),
-        ("unraid", "Unraid", t("Avec l'agent, comme une machine", "With the agent, like a machine")),
-        ("proxmox", "Proxmox", t("Lu par son API, avec une clé en lecture seule", "Read through its API, with a read-only key")),
-        ("opnsense", "OPNsense", t("Lu par son API, avec une clé en lecture seule", "Read through its API, with a read-only key")),
-        ("cat", t("Une catégorie", "A category"), t("Pour ranger tes machines comme tu veux", "To arrange your machines as you like")),
-    ];
-    let add = add_menu(kinds, move |k| match k {
-        "proxmox" | "opnsense" => edit_instance(a, None, k),
-        "cat" => edit_category(a, String::new()),
-        _ => crate::add::machine(a, k, None),
-    });
+    let add = crate::add::menu(a, |a| edit_category(a, String::new()));
     crate::list::view(l, kit, go, add)
 }
 

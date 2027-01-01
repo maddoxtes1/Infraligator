@@ -6,33 +6,103 @@ use crate::editor::slug;
 use crate::js;
 use crate::parts::arr;
 use crate::text::{explain, t, word};
-use crate::widgets::{Text, button, check, field, free, open_modal, select, sleep, x_head};
+use crate::widgets::{Text, button, check, field, free, open_modal, sleep, x_head};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
-/// Les systèmes proposés : (choix, image, nom, type pour l'agent). Entre Linux, le
-/// nom ne sert qu'à se retrouver : l'agent regarde lui-même ce que la machine a.
-/// Sans type : rien à installer, il se relie par son API.
-fn systems() -> [(&'static str, &'static str, &'static str, &'static str); 11] {
+/// Un système proposé. Entre Linux, le nom ne sert qu'à se retrouver : l'agent
+/// regarde lui-même ce que la machine a.
+struct Os {
+    choice: &'static str,
+    image: &'static str,
+    name: &'static str,
+    /// Type pour l'agent. Vide : rien à installer, il se relie par son API.
+    mode: &'static str,
+    folder: &'static str,
+}
+
+fn systems() -> [Os; 11] {
+    let os = |choice, image, name, mode, folder| Os { choice, image, name, mode, folder };
     [
-        ("debian", "l:debian-linux", "Debian", "debian"),
-        ("ubuntu", "l:ubuntu-linux", "Ubuntu", "debian"),
-        ("omv", "", "OpenMediaVault", "debian"),
-        ("fedora", "l:fedora", "Fedora", "linux"),
-        ("rhel", "l:rocky-linux", "Rocky Linux, AlmaLinux, RHEL", "linux"),
-        ("arch", "l:arch-linux", "Arch Linux", "linux"),
-        ("suse", "", "openSUSE", "linux"),
-        ("unraid", "l:unraid", "Unraid", "unraid"),
-        ("proxmox-api", "l:proxmox", "Proxmox", ""),
-        ("opnsense", "l:opnsense", "OPNsense", ""),
-        ("other", "l:linux", t("Autre Linux", "Other Linux"), "other"),
+        os("debian", "l:debian-linux", "Debian", "debian", "linux"),
+        os("ubuntu", "l:ubuntu-linux", "Ubuntu", "debian", "linux"),
+        os("fedora", "l:fedora", "Fedora", "linux", "linux"),
+        os("rhel", "l:rocky-linux", "Rocky Linux, AlmaLinux, RHEL", "linux", "linux"),
+        os("arch", "l:arch-linux", "Arch Linux", "linux", "linux"),
+        os("suse", "g:server", "openSUSE", "linux", "linux"),
+        os("other", "l:linux", t("Autre Linux", "Other Linux"), "other", "linux"),
+        os("unraid", "l:unraid", "Unraid", "unraid", "nas"),
+        os("omv", "g:server", "OpenMediaVault", "debian", "nas"),
+        os("opnsense", "l:opnsense", "OPNsense", "", "wall"),
+        os("proxmox-api", "l:proxmox", "Proxmox", "", "virt"),
     ]
+}
+
+/// Les dossiers du menu : (nom court, image, titre).
+fn folders() -> [(&'static str, &'static str, &'static str); 5] {
+    [
+        ("linux", "l:linux", "Linux"),
+        ("windows", "l:windows-11", "Windows"),
+        ("nas", "g:disk", "NAS"),
+        ("wall", "g:shield", t("Pare-feu", "Firewall")),
+        ("virt", "g:layers", t("Virtualisation", "Virtualization")),
+    ]
+}
+
+/// Pas encore possibles : montrés, mais rien à cliquer.
+const LATER: [(&str, &str, &str); 3] =
+    [("Windows 11", "l:windows-11", "windows"), ("Windows Server", "l:windows-11", "windows"), ("TrueNAS", "l:truenas", "nas")];
+
+/// Bouton « + Ajouter » de la page Machines : un dossier par sorte de système, un
+/// seul ouvert à la fois. Une catégorie n'est pas une machine : elle reste à part.
+pub fn menu(a: App, category: fn(App)) -> AnyView {
+    let (open, folder) = (RwSignal::new(false), RwSignal::new(""));
+    let pic = move |i: &str| crate::images::icon(a, String::new(), i.to_owned());
+    let item = move |k: &'static str, img: &str, name: &'static str, hint: &'static str| {
+        let go = move |_| {
+            open.set(false);
+            match k {
+                "proxmox-api" => crate::pages::edit_instance(a, None, "proxmox"),
+                "opnsense" => crate::pages::edit_instance(a, None, k),
+                _ => machine(a, k, None),
+            }
+        };
+        view! { <button type="button" data-k=k on:click=go>{pic(img)}<span class="grow"><b>{name}</b>{(!hint.is_empty()).then(|| view! { <span class="muted small">{hint}</span> })}</span></button> }.into_any()
+    };
+    let inside = move |f: &'static str| {
+        let hint = |o: &Os| if o.mode.is_empty() { t("Par son API, avec une clé en lecture seule", "Through its API, with a read-only key") } else { "" };
+        let mut l: Vec<AnyView> = systems().iter().filter(|o| o.folder == f).map(|o| item(o.choice, o.image, o.name, hint(o))).collect();
+        let later = LATER.iter().filter(|x| x.2 == f).map(|(n, img, _)| view! { <div class="later">{pic(img)}<span class="grow"><b>{*n}</b><span class="muted small">{t("Pas encore possible", "Not possible yet")}</span></span></div> });
+        l.extend(later.map(IntoAny::into_any));
+        l
+    };
+    let names = |f: &str| {
+        let own: Vec<&str> = systems().iter().filter(|o| o.folder == f).map(|o| o.name).collect();
+        match own.len() {
+            0 => t("Pas encore possible", "Not possible yet").to_owned(),
+            1..=3 => own.join(", "),
+            _ => format!("{}…", own[..3].join(", ")),
+        }
+    };
+    view! {
+        <button type="button" class="primary" aria-expanded=move || open.get().to_string() on:click=move |_| { folder.set(""); open.update(|o| *o = !*o) }>{t("+ Ajouter", "+ Add")}</button>
+        {move || open.get().then(|| view! { <div class="behind" on:click=move |_| open.set(false)></div><div class="pop kinds folders">
+            {folders().map(|(f, img, n)| view! {
+                <button type="button" class="dir" data-f=f aria-expanded=move || (folder.get() == f).to_string() on:click=move |_| folder.update(|x| *x = if *x == f { "" } else { f })>
+                    {pic(img)}<span class="grow"><b>{n}</b><span class="muted small">{names(f)}</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+                {move || (folder.get() == f).then(|| view! { <div class="in-dir">{inside(f)}</div> })}
+            }).collect_view()}
+            <hr />
+            <button type="button" on:click=move |_| { open.set(false); category(a) }>{pic("g:folder")}<span class="grow"><b>{t("Une catégorie", "A category")}</b><span class="muted small">{t("Pour ranger tes machines", "To arrange your machines")}</span></span></button>
+        </div> })}
+    }
+    .into_any()
 }
 
 /// Le type que l'agent connaît. « proxmox » est déjà un type.
 fn mode_of(choice: &str) -> &'static str {
-    systems().iter().find(|s| s.0 == choice).map_or("proxmox", |s| s.3)
+    systems().iter().find(|s| s.choice == choice).map_or("proxmox", |s| s.mode)
 }
 
 fn plain_linux(choice: &str) -> bool {
@@ -81,7 +151,7 @@ pub fn machine(a: App, kind: &'static str, vm: Option<(i64, Value)>) {
             id: s(""),
             name: s(""),
             addr: s(""),
-            mode: s(if systems().iter().any(|x| x.0 == kind) { kind } else { "debian" }),
+            mode: s(if systems().iter().any(|x| x.choice == kind) { kind } else { "debian" }),
             port: s("8130"),
             again: RwSignal::new(false),
             ssh: RwSignal::new(false),
@@ -188,7 +258,7 @@ fn kind_of(g: &Value) -> &'static str {
 /// Relier une VM que Proxmox connaît déjà : son type choisit la suite.
 pub fn relate(a: App, i: i64, g: Value) {
     // Un Proxmox dans une VM se relie comme un autre : par la page Machines.
-    let kinds = systems().into_iter().filter(|s| s.0 != "proxmox-api").map(|(k, img, n, _)| {
+    let kinds = systems().into_iter().filter(|s| s.choice != "proxmox-api").map(|Os { choice: k, image: img, name: n, .. }| {
         let how = match k {
             "unraid" => t("Une commande à lancer dans son terminal", "One command to run in its terminal"),
             "opnsense" => t("Rien à installer : une clé en lecture seule", "Nothing to install: a read-only key"),
@@ -207,7 +277,7 @@ pub fn relate(a: App, i: i64, g: Value) {
                 <button type="button" class="part-of pick-kind" class:primary=k == likely data-k=k on:click=move |_| match k {
                     "opnsense" => crate::pages::wall_from(a, i, &g),
                     k => machine(a, k, Some((i, g.clone()))),
-                }>{crate::images::icon(a, String::new(), if img.is_empty() { crate::images::drawn("server") } else { img.into() })}<span class="grow"><b>{n}</b>{(k == likely).then(|| view! { <span class="small">{t(" · sans doute", " · probably")}</span> })}<br /><span class="small">{h}</span></span></button> } }).collect_view()}</div>
+                }>{crate::images::icon(a, String::new(), img.into())}<span class="grow"><b>{n}</b>{(k == likely).then(|| view! { <span class="small">{t(" · sans doute", " · probably")}</span> })}<br /><span class="small">{h}</span></span></button> } }).collect_view()}</div>
         }
     });
 }
@@ -264,7 +334,10 @@ fn steps(a: App, n: New) -> impl IntoView {
             {n.pve.get_untracked().is_none().then(|| {
                 // Une VM déjà choisie a son propre chemin vers OPNsense.
                 let vm = n.vm.with_untracked(Option::is_some);
-                select(t("Système", "System"), n.mode, systems().iter().filter(|s| !vm || !s.3.is_empty()).map(|s| (s.0.to_owned(), s.2.to_owned())).collect())
+                let of = move |f: &str| systems().into_iter().filter(|s| s.folder == f && (!vm || !s.mode.is_empty())).collect::<Vec<_>>();
+                view! { <label class="field"><span>{t("Système", "System")}</span><select prop:value=n.mode on:change:target=move |e| n.mode.set(e.target().value())>
+                    {folders().into_iter().filter(|f| !of(f.0).is_empty()).map(|f| view! { <optgroup label=f.2>{of(f.0).into_iter().map(|s| view! { <option value=s.choice selected=move || n.mode.get_untracked() == s.choice>{s.name}</option> }).collect_view()}</optgroup> }).collect_view()}
+                </select></label> }
             })}
             {move || (mode_of(&n.mode.get()) == "linux").then(|| view! { <p class="small muted">{t("Son pare-feu est souvent fermé au départ : ouvre le port de l'agent, pour l'adresse du dashboard seulement. Les mises à jour du système ne sont pas encore montrées.", "Its firewall is often closed at first: open the agent's port, for the dashboard's address only. System updates are not shown yet.")}</p> })}
             {move || plain_linux(&n.mode.get()).then(|| view! {
