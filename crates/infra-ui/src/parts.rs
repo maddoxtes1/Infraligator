@@ -5,10 +5,11 @@
 use crate::core::{App, now, text_of};
 use crate::docker::{self, state_word};
 use crate::js;
+use crate::pages::elsewhere;
 use crate::text::{action_name, bytes, lang, power_word, t};
 use crate::widgets::when;
 use infra_proto::layout::{Click, Kind, Part};
-use infra_proto::state::limit;
+use infra_proto::state::{limit, main_disk};
 use leptos::prelude::*;
 use serde_json::Value;
 
@@ -108,10 +109,12 @@ fn machines(v: &Value) -> Vec<Item> {
         // Arrêtée ou muette : ses derniers chiffres ne sont plus vrais.
         let s = if up { &m["live"]["data"]["system"] } else { &Value::Null };
         let limit = |k: &Value| limit(&m["thresholds"], "*disk", &text_of(&k["mount"]), &Value::Null);
-        let mut disks: Vec<Stat> =
-            arr(&s["disks"]).map(|k| stat(k["used"].as_f64(), k["size"].as_f64(), format!("agent:{id}:disk:{}", text_of(&k["mount"])), limit(k))).collect();
-        disks.sort_by(|a, b| b.pct.unwrap_or(0.0).total_cmp(&a.pct.unwrap_or(0.0)));
-        let full = disks.iter().any(|d| d.pct.is_some_and(|p| p >= d.over));
+        // Un disque au-dessus de son seuil est toujours celui montré.
+        let disk = main_disk(&s["disks"], &m["thresholds"]).map(|k| {
+            let d = stat(k["used"].as_f64(), k["size"].as_f64(), format!("agent:{id}:disk:{}", text_of(&k["mount"])), limit(k));
+            Stat { detail: d.detail.clone() + &elsewhere(k), ..d }
+        });
+        let full = disk.as_ref().is_some_and(|d| d.pct.is_some_and(|p| p >= d.over));
         let mem = s["mem_total"].as_f64();
         out.push(Item {
             name: text_of(&m["name"]),
@@ -121,7 +124,7 @@ fn machines(v: &Value) -> Vec<Item> {
             stats: vec![
                 percent(s["cpu_permille"].as_f64().map(|c| c / 10.0), format!("agent:{id}:cpu")),
                 stat(mem.zip(s["mem_available"].as_f64()).map(|(t, a)| t - a), mem, format!("agent:{id}:mem"), 101.0),
-                disks.into_iter().next().unwrap_or_else(|| percent(None, String::new())),
+                disk.unwrap_or_else(|| percent(None, String::new())),
             ],
             go: Go::Page(format!("/machines/{id}")),
             key: id,

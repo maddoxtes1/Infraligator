@@ -241,14 +241,18 @@ export async function term_open(id, url, cb) {
   own_styles(sheets, () => { term.loadAddon(fit); term.open(box); });
   const ws = new WebSocket(url.replace(/^http/, 'ws'));
   ws.binaryType = 'arraybuffer';
-  const size = () => ws.readyState === 1 && ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
+  let ready = false;
+  const size = () => ready && ws.readyState === 1 && ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
   const watch = new ResizeObserver(() => box.offsetWidth && fit.fit());
   watch.observe(box);
   terms.set(id, { term, ws, watch, sheets });
-  ws.onopen = () => { cb('open'); size(); term.focus(); };
-  ws.onmessage = (m) => term.write(new Uint8Array(m.data));
-  ws.onclose = () => cb('closed');
-  term.onData((d) => ws.readyState === 1 && ws.send(enc.encode(d)));
+  // Texte : la machine est vraiment jointe. Avant, rien n'est tapé.
+  ws.onmessage = (m) => {
+    if (typeof m.data !== 'string') return term.write(new Uint8Array(m.data));
+    ready = true; cb('open'); size(); term.focus();
+  };
+  ws.onclose = (e) => cb(e.code === 4000 ? `closed ${e.reason}` : e.code === 1006 ? 'closed term_lost' : 'closed');
+  term.onData((d) => ready && ws.readyState === 1 && ws.send(enc.encode(d)));
   term.onResize(size);
 }
 export function term_close(id) {
@@ -256,6 +260,7 @@ export function term_close(id) {
   if (!t) return;
   terms.delete(id);
   t.watch.disconnect();
+  t.ws.onclose = null;
   t.ws.close();
   t.term.dispose();
   document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !t.sheets.includes(s));

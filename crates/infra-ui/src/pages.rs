@@ -11,7 +11,7 @@ use crate::widgets::{
 };
 use infra_proto::action::DASHBOARD;
 use infra_proto::signers::Policy;
-use infra_proto::state::vm;
+use infra_proto::state::{main_disk, vm};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
@@ -93,7 +93,7 @@ fn row(v: &Value, m: &Value) -> Row {
     let of = |x: f64| format!("{} {}", t("sur", "of"), bytes(x));
     let cpu = s["cpu_permille"].as_f64().map(|p| p / 10.0).filter(|_| on);
     let mem = s["mem_total"].as_f64().zip(s["mem_available"].as_f64()).filter(|x| x.0 > 0.0 && on);
-    let disk = s["disks"].as_array().into_iter().flatten().max_by(|a, b| ratio(a).total_cmp(&ratio(b)));
+    let disk = main_disk(&s["disks"], &m["thresholds"]);
     let boxes = containers(l);
     let group = v["groups"].as_array().into_iter().flatten().find(|g| g["id"] == m["group_id"]).map(|g| text_of(&g["name"]));
     let host = m["mode"] == "proxmox";
@@ -121,7 +121,7 @@ fn row(v: &Value, m: &Value) -> Row {
             Stat {
                 pct: disk.map(|d| ratio(d) * 100.0),
                 text: disk.and_then(|d| d["used"].as_f64()).map_or_else(none, bytes),
-                more: disk.and_then(|d| d["size"].as_f64()).map(of).unwrap_or_default(),
+                more: disk.and_then(|d| Some(format!("{}{}", of(d["size"].as_f64()?), elsewhere(d)))).unwrap_or_default(),
                 series: disk.map(|d| format!("agent:{id}:disk:{}", text_of(&d["mount"]))).unwrap_or_default(),
             },
         ],
@@ -799,6 +799,11 @@ fn server_drawer(a: App, l: List, k: &str, id: String, go: Power) -> AnyView {
         {trends(series(std::slice::from_ref(&i0), i0["type"].as_str().unwrap_or("")).into_iter().chain(a.view.with_untracked(|v| hosts(v, &i0).into_iter().flat_map(crate::machine::extra).collect::<Vec<_>>())).collect())}
         {move || agents.get().into_iter().map(|m| crate::machine::inside(a, l, m)).collect_view()}
     }.into_any()
+}
+
+/// « · /data » : un autre disque que le principal dit lequel il est.
+pub fn elsewhere(d: &Value) -> String {
+    Some(text_of(&d["mount"])).filter(|m| m != "/").map(|m| format!(" · {m}")).unwrap_or_default()
 }
 
 fn ratio(d: &Value) -> f64 {

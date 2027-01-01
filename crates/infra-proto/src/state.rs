@@ -33,6 +33,19 @@ pub fn limit(own: &Value, kind: &str, name: &str, rules: &Value) -> f64 {
     own[name].as_f64().or(own[kind].as_f64()).or(rules[old].as_f64()).unwrap_or(usual)
 }
 
+/// Le disque à montrer quand il n'y a de place que pour un : le plus plein de
+/// ceux qui dépassent leur seuil, sinon `/`, sinon le plus grand. Une petite
+/// partition de démarrage ne prend donc jamais la place du disque principal.
+pub fn main_disk<'a>(disks: &'a Value, own: &Value) -> Option<&'a Value> {
+    let size = |d: &Value| d["size"].as_f64().unwrap_or(0.0);
+    let pct = |d: &Value| if size(d) > 0.0 { d["used"].as_f64().unwrap_or(0.0) * 100.0 / size(d) } else { 0.0 };
+    list(disks)
+        .filter(|d| pct(d) >= limit(own, "*disk", d["mount"].as_str().unwrap_or(""), &Value::Null))
+        .max_by(|a, b| pct(a).total_cmp(&pct(b)))
+        .or_else(|| list(disks).find(|d| d["mount"] == "/"))
+        .or_else(|| list(disks).max_by(|a, b| size(a).total_cmp(&size(b))))
+}
+
 /// Ce que le dashboard accepte d'enregistrer.
 pub fn limits_ok(v: &Value) -> bool {
     v.as_object()
@@ -267,6 +280,21 @@ mod tests {
         for bad in [json!([]), json!({"/": 0}), json!({"/": 101}), json!({"/": "90"}), json!({"": 90})] {
             assert!(!limits_ok(&bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_main_disk_is_not_the_boot_partition() {
+        let d = |m: &str, used: u64, size: u64| json!({"mount": m, "used": used, "size": size});
+        let shown = |l: Value, own: Value| main_disk(&l, &own).map(|d| d["mount"].as_str().unwrap().to_owned());
+        // /boot/efi est le plus rempli en proportion, mais / est le disque.
+        let usual = json!([d("/", 1500, 30000), d("/boot", 117, 880), d("/boot/efi", 9, 124)]);
+        assert_eq!(shown(usual.clone(), json!({})).unwrap(), "/");
+        // Au-dessus de son seuil, un autre passe devant.
+        assert_eq!(shown(usual, json!({"/boot": 10})).unwrap(), "/boot");
+        assert_eq!(shown(json!([d("/", 1, 10), d("/data", 95, 100)]), json!({})).unwrap(), "/data");
+        assert_eq!(shown(json!([d("/boot", 50, 100), d("/mnt/a", 1, 9000)]), json!({})).unwrap(), "/mnt/a");
+        assert!(shown(json!([]), json!({})).is_none() && shown(Value::Null, json!({})).is_none());
+        assert!(shown(json!([{"mount": "/", "used": null, "size": 0}]), json!({})).is_some());
     }
 
     fn view(agent: Value, status: &str, uptime: i64) -> (Value, Value) {

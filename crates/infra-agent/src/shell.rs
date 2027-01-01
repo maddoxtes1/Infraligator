@@ -223,6 +223,11 @@ async fn quiet(sock: &Path, id: &str, cmd: &[&str]) -> Result<i64, BoxError> {
     Err("le docker ne répond pas".into())
 }
 
+/// Docker dit que le programme demandé n'est pas dans l'image.
+fn no_program(e: &str) -> bool {
+    e.contains("exec failed") && (e.contains("no such file or directory") || e.contains("executable file not found"))
+}
+
 /// Trois essais, puis il faut signer de nouveau. `su` est lancé sans droits : c'est
 /// lui qui demande le mot de passe root d'Unraid.
 const LOGIN: &str = r#"tty >"$INFRA_TTY"; stty sane; n=0; while [ $n -lt 3 ]; do setpriv --reuid "$INFRA_UID" --regid "$INFRA_GID" --clear-groups su -; [ $? -eq 1 ] || break; n=$((n+1)); done"#;
@@ -328,8 +333,12 @@ impl Shells {
         if let Some(w) = why.first() {
             return Err(format!("box_powers: {w}").into());
         }
-        if quiet(sock, &id, &["/bin/sh", "-c", ":"]).await? != 0 {
-            return Err("no_shell".into());
+        match quiet(sock, &id, &["/bin/sh", "-c", ":"]).await {
+            Ok(0) => {}
+            // Selon sa version, Docker rend un code de sortie ou refuse tout de suite.
+            Ok(_) => return Err("no_shell".into()),
+            Err(e) if no_program(&e.to_string()) => return Err("no_shell".into()),
+            Err(e) => return Err(e),
         }
         self.keep(Ready { ticket, id, name: name.into(), key: key.into(), until: now() + TTL })
     }
@@ -637,6 +646,15 @@ mod tests {
         let key = "/dev/bus/usb/001/004";
         assert!(!powers_on(&boxed(json!({"Devices": [{"PathOnHost": key}]}), json!([])), true).is_empty());
         assert!(!powers_on(&boxed(json!({}), json!([{"Type": "bind", "Source": key}])), true).is_empty());
+    }
+
+    #[test]
+    fn an_image_without_a_shell_is_recognised() {
+        assert!(no_program(
+            "OCI runtime exec failed: exec failed: unable to start container process: exec: \"/bin/sh\": stat /bin/sh: no such file or directory"
+        ));
+        assert!(no_program("OCI runtime exec failed: exec failed: unable to start container process: exec: \"/bin/sh\": executable file not found in $PATH"));
+        assert!(!no_program("No such container: a") && !no_program("OCI runtime exec failed: permission denied") && !no_program("Docker : délai dépassé"));
     }
 
     #[test]

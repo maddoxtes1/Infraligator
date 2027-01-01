@@ -6,7 +6,7 @@ use infra_common::http::{Body, BoxError, exchange};
 use infra_common::hyper::Method;
 use infra_proto::action::valid_container;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,6 +24,27 @@ async fn get(sock: &Path, path: &str, limit: usize) -> Result<Vec<u8>, BoxError>
 pub async fn get_json(sock: &Path, path: &str) -> Result<Value, BoxError> {
     Ok(serde_json::from_slice(&get(sock, path, LIMIT).await?)?)
 }
+
+/// Y a-t-il `/bin/sh` dans ce docker ? Docker regarde lui-même le fichier : rien
+/// n'est lancé dedans, et rien n'en est lu. Retenu tant que le docker existe.
+/// `None` : on ne sait pas.
+async fn has_shell(sock: &Path, id: &str) -> Option<bool> {
+    if let Some(yes) = SHELLS.lock().unwrap_or_else(PoisonError::into_inner).get(id) {
+        return Some(*yes);
+    }
+    let f = async {
+        let s = tokio::net::UnixStream::connect(sock).await?;
+        exchange(s, "docker", &format!("/containers/{id}/archive?path=/bin/sh"), Method::HEAD, vec![], Body::empty(), 1 << 16).await
+    };
+    let yes = match tokio::time::timeout(Duration::from_secs(5), f).await.ok()?.ok()?.status.as_u16() {
+        200 => true,
+        404 => false,
+        _ => return None,
+    };
+    SHELLS.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), yes);
+    Some(yes)
+}
+static SHELLS: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
 
 /// Tous les conteneurs, avec redémarrages, santé et empreintes d'image.
 pub async fn containers(sock: &Path) -> Result<Vec<Value>, BoxError> {
@@ -53,6 +74,7 @@ pub async fn containers(sock: &Path) -> Result<Vec<Value>, BoxError> {
             .flatten()
             .map(|m| json!({"type": m["Type"], "name": m["Name"], "source": m["Source"], "destination": m["Destination"], "rw": m["RW"]}))
             .collect();
+        let shell = if i["State"]["Running"] == true { has_shell(sock, id).await } else { None };
         let l = &c["Labels"];
         out.push(json!({
             "id": &id[..id.len().min(12)],
@@ -76,6 +98,8 @@ pub async fn containers(sock: &Path) -> Result<Vec<Value>, BoxError> {
             "mounts": mounts,
             // Vide : un terminal peut s'y ouvrir. Sinon, pourquoi pas.
             "powers": crate::shell::powers(&i),
+            // Faux : l'image n'a pas de shell, donc pas de terminal.
+            "shell": shell,
             "project": l["com.docker.compose.project"],
             "service": l["com.docker.compose.service"],
             "working_dir": l["com.docker.compose.project.working_dir"],
@@ -83,6 +107,8 @@ pub async fn containers(sock: &Path) -> Result<Vec<Value>, BoxError> {
             "unraid": l["net.unraid.docker.managed"] == "dockerman",
         }));
     }
+    let here = |id: &String| list.as_array().into_iter().flatten().any(|c| c["Id"] == id.as_str());
+    SHELLS.lock().unwrap_or_else(PoisonError::into_inner).retain(|id, _| here(id));
     Ok(out)
 }
 

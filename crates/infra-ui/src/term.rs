@@ -6,7 +6,7 @@
 use crate::core::{App, app, text_of};
 use crate::js;
 use crate::list::{CROSS, icon as line};
-use crate::text::{explain, power_word, t};
+use crate::text::{explain, no_shell, power_word, t};
 use crate::widgets::{badge, button, free, open_modal, x_head};
 use leptos::ev::PointerEvent;
 use leptos::prelude::*;
@@ -42,6 +42,8 @@ pub struct Term {
     text: RwSignal<String>,
     st: RwSignal<State>,
     err: RwSignal<Option<String>>,
+    /// Rouvrir ne servirait à rien : ce docker n'a pas de shell.
+    never: RwSignal<bool>,
     small: RwSignal<bool>,
     at: RwSignal<(f64, f64)>,
     /// La fenêtre touchée en dernier passe devant.
@@ -140,6 +142,7 @@ fn add(a: App, machine: String, kind: Kind, text: String) -> Option<Term> {
             kind,
             st: RwSignal::new(State::Wait),
             err: RwSignal::new(None),
+            never: RwSignal::new(false),
             small: RwSignal::new(false),
             at: RwSignal::new((40.0 + k * 34.0, 90.0 + k * 34.0)),
             front: RwSignal::new(n),
@@ -172,9 +175,12 @@ fn start(a: App, x: Term) {
             let p = a.post(&format!("/api/machines/{m}/{ask}"), json!({})).await?;
             let env = a.sign(&m, action, &target, p["params"].clone(), &a.fresh_policy(&m).await).await?;
             a.post(&format!("/api/machines/{m}/ssh"), json!({"terminal": p["terminal"], "envelope": env})).await?;
-            let st = x.st;
+            let (st, err) = (x.st, x.err);
             let cb = Closure::<dyn FnMut(String)>::new(move |s: String| {
                 let _ = st.try_set(if s == "open" { State::Open } else { State::Closed });
+                if let Some(why) = s.strip_prefix("closed ") {
+                    let _ = err.try_set(Some(explain(why)));
+                }
             });
             let url = format!("{}/api/terminal/{}", window().location().origin().unwrap_or_default(), text_of(&p["terminal"]));
             js::text(js::term_open(&id(x.n), &url, &cb).await)?;
@@ -185,6 +191,7 @@ fn start(a: App, x: Term) {
         if let Err(e) = r {
             // Fermée pendant la signature : plus rien à montrer.
             let _ = x.st.try_set(State::Closed);
+            let _ = x.never.try_set(no_shell(&e));
             let _ = x.err.try_set(Some(explain(&e)));
         }
     });
@@ -242,7 +249,7 @@ fn raise(a: App, x: &Term) {
 }
 
 fn window_view(a: App, x: Term) -> impl IntoView {
-    let (at, small, st, err, n, front) = (x.at, x.small, x.st, x.err, x.n, x.front);
+    let (at, small, st, err, never, n, front) = (x.at, x.small, x.st, x.err, x.never, x.n, x.front);
     let grab = StoredValue::new(None::<(f64, f64)>);
     let down = move |e: PointerEvent| {
         if event_target::<leptos::web_sys::Element>(&e).closest("button").ok().flatten().is_some() {
@@ -288,10 +295,10 @@ fn window_view(a: App, x: Term) -> impl IntoView {
         <div class="win" class:off=small role="dialog" aria-label=label style:left=move || format!("{}px", at.get().0) style:top=move || format!("{}px", at.get().1) style:z-index=move || (12 + front.get().min(100_000)).to_string() on:pointerdown=move |_| raise(a, &x1)>
             <div class="win-head" on:pointerdown=down on:pointermove=slide on:pointerup=move |_| grab.set_value(None) on:pointercancel=move |_| grab.set_value(None)>
                 <b title=x.name.clone()>{x.name.clone()}</b><span class="muted small" title=sub.clone()>{sub.clone()}</span>
-                {(!read).then(|| view! { {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed if down_box.get() => badge("", t("Docker arrêté", "Container stopped")), State::Closed => badge("", t("Fermé", "Closed")) }} })}
+                {(!read).then(|| view! { {move || match st.get() { _ if !gone.with(String::is_empty) => badge("", power_word(&gone.get())), State::Open => badge("good", t("Connecté", "Connected")), State::Wait => badge("", t("Connexion…", "Connecting…")), State::Closed if never.get() => badge("", t("Pas de terminal", "No terminal")), State::Closed if down_box.get() => badge("", t("Docker arrêté", "Container stopped")), State::Closed => badge("", t("Fermé", "Closed")) }} })}
                 <span class="push row tight">
-                    {move || (!read && st.get() == State::Closed && !down_box.get() && gone.with(String::is_empty)).then(|| { let x = x2.clone(); view! { <button type="button" on:click=move |_| start(a, x.clone())>{t("Reconnecter", "Reconnect")}</button> } })}
-                    {(!read).then(|| view! { <button type="button" title=t("Un autre terminal au même endroit", "Another terminal at the same place") on:click=move |_| match &x3.kind { Kind::Docker(n) => inside(a, x3.machine.clone(), n.clone()), _ => open(a, x3.machine.clone()) }>"+"</button> })}
+                    {move || (!read && st.get() == State::Closed && !never.get() && !down_box.get() && gone.with(String::is_empty)).then(|| { let x = x2.clone(); view! { <button type="button" on:click=move |_| start(a, x.clone())>{t("Reconnecter", "Reconnect")}</button> } })}
+                    {move || (!read && !never.get()).then(|| { let x3 = x3.clone(); view! { <button type="button" title=t("Un autre terminal au même endroit", "Another terminal at the same place") on:click=move |_| match &x3.kind { Kind::Docker(n) => inside(a, x3.machine.clone(), n.clone()), _ => open(a, x3.machine.clone()) }>"+"</button> } })}
                     <button type="button" title=t("Réduire, sans couper", "Minimise, without closing") aria-label=t("Réduire", "Minimise") on:click=move |_| small.set(true)>"–"</button>
                     <button type="button" class="key" title=close aria-label=close on:click=move |_| end(a, n)>{line(CROSS)}</button>
                 </span>

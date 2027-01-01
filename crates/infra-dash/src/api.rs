@@ -635,18 +635,11 @@ async fn terminal(app: &Shared, session: i64, id: &str, from: &str, origin: Opti
         return fail(StatusCode::FORBIDDEN, "bad_origin");
     }
     let key = derive_accept_key(header(req.headers(), "sec-websocket-key").as_bytes());
-    let o = match crate::terminal::connect(app, id, session).await {
-        Ok(o) => o,
-        Err(e) => {
-            warn!("terminal refusé", "error": e.to_string());
-            return fail(StatusCode::BAD_GATEWAY, &e.to_string());
-        }
-    };
-    let app = app.clone();
+    let (app, id) = (app.clone(), id.to_owned());
     let up = infra_common::hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
         if let Ok(io) = up.await {
-            crate::terminal::relay(app, o, io).await;
+            crate::terminal::serve(app, id, session, io).await;
         }
     });
     let mut r = Response::new(Body::empty());

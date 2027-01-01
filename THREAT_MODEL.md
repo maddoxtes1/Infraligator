@@ -72,6 +72,7 @@ Pour remplir les cases d'un docker, l'agent peut montrer les dossiers d'Unraid.
 
 - **Il faut signer à chaque ouverture**, au niveau critique, avec une clé qui peut tout faire. L'accès ouvert ne sert qu'une fois et expire en 60 secondes.
 - **Il est refusé si le docker peut commander la machine** : docker privilégié, accès à Docker lui-même, à un dossier du système, aux processus de la machine ou à un appareil sensible. Cette liste ne peut pas tout prévoir.
+- **Le bouton est caché si l'image n'a pas de shell.** L'agent demande seulement à Docker si `/bin/sh` existe : rien n'est lancé dans le docker, et rien n'en est lu.
 - **Il se ferme** après 15 minutes sans rien taper, et après 2 heures au plus. Le journal garde l'ouverture et la fermeture, jamais ce qui est tapé.
 
 ## Terminal d'Unraid

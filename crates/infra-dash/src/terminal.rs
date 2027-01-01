@@ -7,24 +7,32 @@ use crate::app::Shared;
 use hyper_util::rt::TokioIo;
 use infra_common::http::BoxError;
 use infra_common::hyper::upgrade::Upgraded;
-use infra_common::info;
 use infra_common::util::{now, random, token};
+use infra_common::{info, warn};
 use russh::client::{self, AuthResult, Handle};
 use russh::keys::ssh_key::private::{Ed25519Keypair, KeypairData};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode};
 
 const IDLE: Duration = Duration::from_secs(15 * 60);
 const MAX: Duration = Duration::from_secs(2 * 3600);
+/// Pour chaque étape de la connexion SSH.
+const WAIT: Duration = Duration::from_secs(10);
+/// Dit à la page que l'autre bout est prêt : avant, rien n'est « Connecté ».
+const READY: &str = "ready";
+/// Code de fermeture (4000 à 4999 : libres) qui porte la raison.
+const WHY: u16 = 4000;
 
 enum Way {
     Ssh { key: Box<PrivateKey>, user: String },
@@ -103,9 +111,8 @@ impl Terminals {
     }
 }
 
-/// Ouvre la session SSH **avant** d'accepter le WebSocket, pour que les refus
-/// (clé d'hôte, clé expirée) soient de vraies erreurs HTTP.
-pub async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxError> {
+/// Ouvre l'autre bout. Les erreurs sont des codes que la page sait expliquer.
+async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxError> {
     let p = app.terminals.take(id, session).ok_or("expired")?;
     let m = crate::agents::machine(app, &p.machine)?;
     if m["mode"] == "proxmox" {
@@ -124,16 +131,39 @@ pub async fn connect(app: &Shared, id: &str, session: i64) -> Result<Open, BoxEr
     cfg.keepalive_interval = Some(Duration::from_secs(30));
     let cfg = Arc::new(cfg);
     let pinned = HostKey(m["ssh_host_key"].as_str().unwrap_or("").into());
-    let mut h = tokio::time::timeout(Duration::from_secs(10), client::connect(cfg, (addr.as_str(), port), pinned))
+    if pinned.0.is_empty() {
+        return Err("host_key_unknown".into());
+    }
+    let tcp = reach(&addr, port).await?;
+    let mut h = tokio::time::timeout(WAIT, client::connect_stream(cfg, tcp, pinned))
         .await
-        .map_err(|_| "délai dépassé")?
-        .map_err(|e| if matches!(e, russh::Error::UnknownKey) { "host_key_changed".to_owned() } else { format!("SSH : {e}") })?;
+        .map_err(|_| format!("ssh_silent: {port}"))?
+        .map_err(|e| if matches!(e, russh::Error::UnknownKey) { "host_key_changed".to_owned() } else { broken(&e) })?;
     // Sans essai préalable : la clé ne sert qu'une fois côté machine.
-    let r = h.authenticate_publickey_direct(&user, PrivateKeyWithHashAlg::new(Arc::from(key), None)).await?;
+    let r = h.authenticate_publickey_direct(&user, PrivateKeyWithHashAlg::new(Arc::from(key), None));
+    let r = tokio::time::timeout(WAIT, r).await.map_err(|_| format!("ssh_silent: {port}"))?.map_err(|e| broken(&e))?;
     if !matches!(r, AuthResult::Success) {
         return Err("ssh_refused".into());
     }
     Ok(Open { to: To::Ssh(h), machine: p.machine, name: user, session })
+}
+
+/// Le détail va dans le journal du serveur, pas dans la page.
+fn broken(e: &russh::Error) -> String {
+    warn!("SSH interrompu", "error": e.to_string());
+    "ssh_broken".into()
+}
+
+/// Joint le port SSH, ou dit ce qui bloque : rien ne répond (pare-feu), rien
+/// n'écoute, ou aucun chemin jusqu'à la machine.
+async fn reach(addr: &str, port: u16) -> Result<TcpStream, String> {
+    let at = || if addr.contains(':') { format!("[{addr}]:{port}") } else { format!("{addr}:{port}") };
+    match tokio::time::timeout(WAIT, TcpStream::connect((addr, port))).await {
+        Ok(Ok(s)) => Ok(s),
+        Ok(Err(e)) if e.kind() == ErrorKind::ConnectionRefused => Err(format!("ssh_closed: {}", at())),
+        Ok(Err(e)) if e.kind() != ErrorKind::TimedOut => Err(format!("ssh_unreachable: {}", at())),
+        _ => Err(format!("ssh_timeout: {}", at())),
+    }
 }
 
 enum To {
@@ -141,7 +171,7 @@ enum To {
     Docker(Upgraded),
 }
 
-pub struct Open {
+struct Open {
     to: To,
     machine: String,
     /// Le compte de la machine, ou le nom du docker.
@@ -198,7 +228,34 @@ async fn frame(w: &mut WriteHalf<TokioIo<Upgraded>>, kind: u8, b: &[u8]) -> Resu
     Ok(tokio::time::timeout(Duration::from_secs(20), send).await.map_err(|_| "le docker ne lit plus")??)
 }
 
-pub async fn relay(app: Shared, o: Open, ws: Upgraded) {
+/// Un navigateur ne montre pas à la page la réponse d'un WebSocket refusé : il
+/// est donc accepté d'abord, et la raison d'un échec part avec sa fermeture.
+pub async fn serve(app: Shared, id: String, session: i64, io: Upgraded) {
+    let cfg = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
+    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(io), Role::Server, Some(cfg)).await;
+    let why = match connect(&app, &id, session).await {
+        Ok(o) => relay(&app, o, &mut ws).await.err(),
+        Err(e) => {
+            warn!("terminal refusé", "error": e.to_string());
+            Some(e)
+        }
+    };
+    let end = why.map(|e| CloseFrame { code: CloseCode::from(WHY), reason: short(&e.to_string()).into() });
+    // Une page partie sans prévenir ne retient rien ici.
+    let _ = tokio::time::timeout(WAIT, send(&mut ws, Message::Close(end))).await;
+}
+
+/// La raison d'une fermeture tient en 123 octets.
+fn short(s: &str) -> String {
+    s.chars()
+        .scan(0, |n, c| {
+            *n += c.len_utf8();
+            (*n <= 123).then_some(c)
+        })
+        .collect()
+}
+
+async fn relay(app: &Shared, o: Open, ws: &mut Ws) -> Result<(), BoxError> {
     let start = now();
     let Open { to, machine, name, session } = o;
     let (what, who) = match &to {
@@ -209,22 +266,23 @@ pub async fn relay(app: Shared, o: Open, ws: Upgraded) {
     let _ = app.log(what, &machine, "admin", "open", json!({who: name}));
     let r = match to {
         To::Ssh(h) => {
-            let r = async { pump(&app, session, Pipe::Ssh(shell(&h).await?), ws).await }.await;
+            let r = async { pump(app, session, Pipe::Ssh(shell(&h).await.map_err(|e| broken(&e))?), ws).await }.await;
             let _ = h.disconnect(Disconnect::ByApplication, "", "").await;
             r
         }
         To::Docker(io) => {
             let (r, w) = tokio::io::split(TokioIo::new(io));
-            pump(&app, session, Pipe::Docker(r, w, vec![0; 16 * 1024]), ws).await
+            pump(app, session, Pipe::Docker(r, w, vec![0; 16 * 1024]), ws).await
         }
     };
     let _ = app.log(what, &machine, "admin", "closed", json!({who: name, "duration_s": now() - start}));
-    if let Err(e) = r {
+    if let Err(e) = &r {
         info!("terminal fermé", "machine": machine, "reason": e.to_string());
     }
+    r
 }
 
-async fn shell(h: &Handle<HostKey>) -> Result<russh::Channel<client::Msg>, BoxError> {
+async fn shell(h: &Handle<HostKey>) -> Result<russh::Channel<client::Msg>, russh::Error> {
     let ch = h.channel_open_session().await?;
     ch.request_pty(false, "xterm-256color", 80, 24, 0, 0, &[]).await?;
     ch.request_shell(true).await?;
@@ -232,9 +290,8 @@ async fn shell(h: &Handle<HostKey>) -> Result<russh::Channel<client::Msg>, BoxEr
 }
 
 /// Du navigateur : binaire = frappe, texte = `{"cols":…,"rows":…}`.
-async fn pump(app: &Shared, session: i64, mut to: Pipe, ws: Upgraded) -> Result<(), BoxError> {
-    let cfg = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
-    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(ws), Role::Server, Some(cfg)).await;
+async fn pump(app: &Shared, session: i64, mut to: Pipe, ws: &mut Ws) -> Result<(), BoxError> {
+    send(ws, Message::Text(READY.into())).await?;
     let end = Instant::now() + MAX;
     let mut idle = Instant::now() + IDLE;
     let mut check = tokio::time::interval(Duration::from_secs(3));
@@ -245,20 +302,16 @@ async fn pump(app: &Shared, session: i64, mut to: Pipe, ws: Upgraded) -> Result<
             // terminal se ferme aussi.
             _ = check.tick() => {
                 if !app.auth.alive(app, session, std::mem::take(&mut typed)) {
-                    let _ = send(&mut ws, Message::Close(None)).await;
-                    return Err("session fermée".into());
+                    return Err("term_logout".into());
                 }
             }
-            () = tokio::time::sleep_until(end.min(idle)) => return Err("durée maximum ou inactivité".into()),
+            () = tokio::time::sleep_until(end.min(idle)) => return Err(if Instant::now() >= end { "term_max" } else { "term_idle" }.into()),
             m = to.next() => match m {
                 Some(b) if b.is_empty() => {}
-                Some(b) => send(&mut ws, Message::Binary(b.into())).await?,
-                None => {
-                    let _ = send(&mut ws, Message::Close(None)).await;
-                    return Ok(());
-                }
+                Some(b) => send(ws, Message::Binary(b.into())).await?,
+                None => return Ok(()),
             },
-            m = recv(&mut ws) => {
+            m = recv(ws) => {
                 match m {
                     // Seule une frappe repousse la fermeture : une fenêtre
                     // réduite ou redimensionnée n'est pas une présence.
