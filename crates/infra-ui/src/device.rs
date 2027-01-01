@@ -17,7 +17,7 @@ fn guess() -> &'static str {
         .map_or("linux", |x| x.1)
 }
 
-/// Ce qu'il faut taper sur le serveur : la commande à coller vient de là, jamais
+/// Ce qu'il faut taper sur le serveur, jamais sur l'appareil : la commande à coller vient de là, jamais
 /// de cette page, que le navigateur ne peut pas encore vérifier.
 fn ask(on: &'static str) -> impl IntoView {
     view! { <pre>{format!("infra-dash device {on}")}</pre> }
@@ -31,9 +31,8 @@ fn steps(on: &str) -> AnyView {
     match on {
         "windows" => view! {
             <ol>
-                <li>{t("Sur le serveur, en root, tape :", "On the server, as root, type:")}{ask("windows")}</li>
-                <li>{t("Copie la longue ligne affichée et colle-la dans PowerShell, sur ce PC. Pas besoin d'être administrateur.", "Copy the long line it prints and paste it into PowerShell on this PC. No administrator rights needed.")}</li>
-                <li>{t("Windows montre une empreinte (sha1) et demande si tu es d'accord : réponds Oui si c'est la même que la ligne SHA-1 du serveur.", "Windows shows a thumbprint (sha1) and asks for confirmation: answer Yes if it matches the server's SHA-1 line.")}</li>
+                <li>{t("Sur ton PC : menu Démarrer, tape PowerShell, clic droit dessus, « Exécuter en tant qu'administrateur ».", "On your PC: Start menu, type PowerShell, right-click it, \"Run as administrator\".")}</li>
+                <li>{t("Copie toute la ligne affichée par le serveur et colle-la dans cette fenêtre PowerShell, puis Entrée.", "Copy the whole line printed by the server, paste it into that PowerShell window, then press Enter.")}</li>
                 <li>{t("Ferme complètement le navigateur, puis rouvre-le.", "Close the browser completely, then open it again.")}</li>
             </ol>
         }.into_any(),
@@ -55,16 +54,15 @@ fn steps(on: &str) -> AnyView {
             </ol>
         }.into_any(),
         "mac" => view! {
-            {file()}
             <ol>
-                <li>{t("Ouvre le fichier : il s'ajoute au Trousseau d'accès.", "Open the file: it is added to Keychain Access.")}</li>
-                <li>{t("Ouvre Infraligator dans le Trousseau, compare l'empreinte SHA-256, puis choisis « Toujours approuver » seulement si c'est la même.", "Open Infraligator in Keychain Access, compare the SHA-256 fingerprint, then choose \"Always Trust\" only if it is the same.")}</li>
+                <li>{t("Sur ton Mac, ouvre l'application Terminal.", "On your Mac, open the Terminal app.")}</li>
+                <li>{t("Copie toute la ligne affichée par le serveur et colle-la dans ce Terminal. Il demande le mot de passe du Mac.", "Copy the whole line printed by the server and paste it into that Terminal. It asks for the Mac's password.")}</li>
                 <li>{t("Ferme complètement le navigateur, puis rouvre-le.", "Close the browser completely, then open it again.")}</li>
             </ol>
         }.into_any(),
         _ => view! {
             <ol>
-                <li>{t("Pour Chrome, avec le paquet « libnss3-tools » : sur le serveur, en root, tape la ligne ci-dessous, puis colle ce qu'elle affiche dans le terminal de cet ordinateur.", "For Chrome, with the \"libnss3-tools\" package: on the server, as root, type the line below, then paste what it prints into this computer's terminal.")}{ask("linux")}</li>
+                <li>{t("Pour Chrome : installe le paquet « libnss3-tools », puis copie toute la ligne affichée par le serveur et colle-la dans un terminal de cet ordinateur, sans root.", "For Chrome: install the \"libnss3-tools\" package, then copy the whole line printed by the server and paste it into a terminal on this computer, not as root.")}</li>
                 <li>{t("Pour Firefox : télécharge le certificat, puis Paramètres › Vie privée › Certificats › Autorités › Importer. Compare l'empreinte SHA-256 avant d'accepter.", "For Firefox: download the certificate, then Settings › Privacy › Certificates › Authorities › Import. Compare the SHA-256 fingerprint before accepting.")}</li>
             </ol>
             {file()}
@@ -79,10 +77,12 @@ pub fn page() -> impl IntoView {
         <div class="center"><div class="card device">
             <h1>{t("Ajouter cet appareil", "Add this device")}</h1>
             <p>{t("Une seule fois par appareil. Ensuite, le navigateur reconnaît le dashboard et accepte les passkeys.", "Once per device. After that, the browser recognises the dashboard and accepts passkeys.")}</p>
-            <h2>{t("1. Les empreintes", "1. The fingerprints")}</h2>
-            <p>{t("Sur le serveur, en root, tape ", "On the server, as root, type ")}<code>"infra-dash device"</code>{t(". Garde ces deux lignes sous les yeux : c'est à elles que tu compareras ce que ton appareil montre.", ". Keep these two lines in sight: you will compare them with what your device shows.")}</p>
-            <h2>{t("2. Le certificat", "2. The certificate")}</h2>
             <div class="row" role="group" aria-label=t("Type d'appareil", "Kind of device")>{tabs.into_iter().map(|(k, n)| view! { <button type="button" class:primary=move || on.get() == k aria-pressed=move || (on.get() == k).to_string() on:click=move |_| on.set(k)>{n}</button> }).collect_view()}</div>
+            <h2>{t("1. Sur le serveur", "1. On the server")}</h2>
+            <p>{t("Dans le terminal du serveur (la Debian où le dashboard est installé), en root, pas sur cet appareil :", "In the server's terminal (the Debian where the dashboard is installed), as root, not on this device:")}</p>
+            {move || ask(on.get())}
+            <p class="muted small">{t("Il affiche quoi coller, ou l'empreinte à comparer.", "It prints what to paste, or the fingerprint to compare.")}</p>
+            <h2>{t("2. Sur cet appareil", "2. On this device")}</h2>
             {move || steps(on.get())}
             <p class="muted small">{t("Ce certificat ne vaut que pour l'adresse de ce dashboard. Il ne permet pas d'imiter un autre site.", "This certificate is only valid for this dashboard's address. It cannot be used to imitate another site.")}</p>
             <h2>{t("3. C'est fini", "3. Done")}</h2>

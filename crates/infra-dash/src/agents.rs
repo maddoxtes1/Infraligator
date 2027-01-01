@@ -121,7 +121,7 @@ impl Enrollments {
                 c
             });
         Ok(
-            json!({"command": format!("{FORGET}infra-agent {enroll} --token {t}"), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, &format!("{force}{term}")), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
+            json!({"command": as_root(&format!("infra-agent {enroll} --token {t}")), "install": one, "code": short, "online": crate::releases::join_command(app, port, &short, &format!("{force}{term}")), "plugin": crate::releases::plugin_url(app).filter(|_| mode == "unraid"), "expires": now() + 900}),
         )
     }
 
@@ -235,7 +235,17 @@ const HELLO_ARM: &[u8; 12] = b"INFRA-ARM64\n";
 
 /// Début des commandes qui portent un jeton : la ligne sort tout de suite de
 /// l'historique du terminal, même si elle est interrompue ensuite.
-pub const FORGET: &str = "[ -z \"$BASH_VERSION\" ] || history -d -1 2>/dev/null; ";
+const FORGET: &str = "[ -z \"$BASH_VERSION\" ] || history -d -1 2>/dev/null; ";
+
+/// La commande entière en root, même collée avec un compte sudo, ou avec « sudo »
+/// ajouté devant (il ne couvre alors que le début, sans effet). Le script passe
+/// par l'entrée standard : le jeton ne se voit pas dans « ps ».
+pub fn as_root(script: &str) -> String {
+    let quoted = script.replace('\'', "'\\''");
+    format!(
+        "{FORGET}if [ \"$(id -u)\" = 0 ]; then set -- sh; elif command -v sudo >/dev/null; then set -- sudo sh; else set --; echo 'Il faut être root : tape « su - », puis colle la commande encore une fois.' >&2; fi; [ $# = 0 ] || printf '%s\\n' '{quoted}' | \"$@\""
+    )
+}
 
 /// Attend le programme sur le port de l'agent, seulement depuis le dashboard, le
 /// vérifie, puis enrôle. Rien ne s'exécute si l'empreinte diffère. `perl` est
@@ -244,9 +254,9 @@ fn install_command((to, port): (Ipv4Addr, i64), from: Ipv4Addr, sha: &str, arm: 
     let stop = if replace { "systemctl stop infra-agent; " } else { "" };
     // Chaque type de processeur a son programme, donc son empreinte.
     let arm = arm.map(|a| format!("[ \"$(uname -m)\" != aarch64 ] || {{ h=INFRA-ARM64; s={a}; }}; ")).unwrap_or_default();
-    format!(
-        "{FORGET}{stop}h=INFRA-AGENT; s={sha}; {arm}f=$(mktemp /root/infra-agent.XXXXXX) && perl -MIO::Socket::INET -e '$|=1;$SIG{{ALRM}}=sub{{die\"15 min\\n\"}};alarm 900;$s=IO::Socket::INET->new(Listen=>5,ReuseAddr=>1,LocalAddr=>\"{to}\",LocalPort=>{port}) or die \"port {port}: $!\\n\";print STDERR \"Infraligator...\\n\";do{{$c=$s->accept or die}}while $c->peerhost ne \"{from}\";syswrite $c,\"$ARGV[0]\\n\";binmode STDOUT;print $b while read $c,$b,65536' \"$h\" > \"$f\" && echo \"$s  $f\" | sha256sum -c - && chmod 700 \"$f\" && INFRA_TOKEN={token} \"$f\" {enroll}; rm -f \"$f\""
-    )
+    as_root(&format!(
+        "{stop}h=INFRA-AGENT; s={sha}; {arm}f=$(mktemp /root/infra-agent.XXXXXX) && perl -MIO::Socket::INET -e '$|=1;$SIG{{ALRM}}=sub{{die\"15 min\\n\"}};alarm 900;$s=IO::Socket::INET->new(Listen=>5,ReuseAddr=>1,LocalAddr=>\"{to}\",LocalPort=>{port}) or die \"port {port}: $!\\n\";print STDERR \"Infraligator...\\n\";do{{$c=$s->accept or die}}while $c->peerhost ne \"{from}\";syswrite $c,\"$ARGV[0]\\n\";binmode STDOUT;print $b while read $c,$b,65536' \"$h\" > \"$f\" && echo \"$s  $f\" | sha256sum -c - && chmod 700 \"$f\" && INFRA_TOKEN={token} \"$f\" {enroll}; rm -f \"$f\""
+    ))
 }
 
 /// Une collecte complète d'un agent.
@@ -433,12 +443,43 @@ mod tests {
         let at = ("192.0.2.2".parse().unwrap(), 8130);
         let say = |cpu: &str, arm: Option<&str>| {
             let c = install_command(at, "192.0.2.1".parse().unwrap(), "aa", arm.map(Into::into), ("jeton", "enroll"), false);
-            let (head, _) = c.split_once("f=$(mktemp").unwrap();
+            let (_, body) = c.split_once("printf '%s\\n' '").unwrap();
+            let (head, _) = body.split_once("f=$(mktemp").unwrap();
             let o = std::process::Command::new("sh").args(["-c", &format!("uname() {{ echo {cpu}; }}; {head} echo $h $s")]).output().unwrap();
             String::from_utf8(o.stdout).unwrap().trim().to_owned()
         };
         assert_eq!(say("x86_64", Some("bb")), "INFRA-AGENT aa");
         assert_eq!(say("aarch64", Some("bb")), "INFRA-ARM64 bb");
         assert_eq!(say("aarch64", None), "INFRA-AGENT aa");
+    }
+
+    /// Root, compte sudo, « sudo » ajouté devant, et ni l'un ni l'autre.
+    #[test]
+    fn the_whole_command_runs_as_root() {
+        let d = std::env::temp_dir().join(format!("sudo-{}", infra_common::util::token()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |n: &str, t: &str| {
+            let p = d.join(n);
+            std::fs::write(&p, t).unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        };
+        // Faux « id » et faux « sudo » : le second fait passer pour root.
+        put("id", "#!/bin/sh\necho ${FAUX_ID:-1000}\n");
+        let run = |cmd: &str, id: &str, path: &str| {
+            let o = std::process::Command::new("/bin/bash").args(["-c", cmd]).env("PATH", path).env("FAUX_ID", id).output().unwrap();
+            (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+        };
+        let cmd = as_root("a='il dit \"ok\"'; echo \"$(id -u) $a\"; cat; echo fin");
+        for n in ["sh", "cat"] {
+            std::os::unix::fs::symlink(format!("/bin/{n}"), d.join(n)).unwrap();
+        }
+        let only = d.to_str().unwrap().to_owned();
+        assert_eq!(run(&cmd, "0", &only).0, "0 il dit \"ok\"\nfin\n");
+        let (out, err) = run(&cmd, "1000", &only);
+        assert!(out.is_empty() && err.contains("su -"), "{out}{err}");
+        put("sudo", "#!/bin/sh\nFAUX_ID=0 exec \"$@\"\n");
+        assert_eq!(run(&cmd, "1000", &only).0, "0 il dit \"ok\"\nfin\n");
+        assert_eq!(run(&format!("sudo {cmd}"), "1000", &only).0, "0 il dit \"ok\"\nfin\n");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

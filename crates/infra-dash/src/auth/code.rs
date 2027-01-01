@@ -222,7 +222,7 @@ impl Auth {
         })?;
         *g = None;
         drop(g);
-        *self.code.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.disarm(app);
         app.log("setup", "", "admin", "done", json!({"ip": ip}))?;
         Ok(())
     }
